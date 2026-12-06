@@ -1,0 +1,86 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+import { CATEGORIES, fmtDate, money, today } from '@/lib/format';
+import type { Payer, Tx } from '@/lib/types';
+
+export default function Transactions() {
+  const [list, setList] = useState<Tx[]>([]);
+  const [payers, setPayers] = useState<Payer[]>([]);
+  const [type, setType] = useState<'income' | 'expense'>('income');
+  const [f, setF] = useState({ amount: '', date: today(), payer_id: '', category: CATEGORIES[0], note: '' });
+  const [msg, setMsg] = useState<{ ok: boolean; m: string } | null>(null);
+  const [cancel, setCancel] = useState<{ id: number; reason: string } | null>(null);
+
+  const load = useCallback(async () => {
+    const [a, b] = await Promise.all([api<{ list: Tx[] }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
+    setList(a.list); setPayers(b.payers);
+    setF((x) => (x.payer_id ? x : { ...x, payer_id: String(b.payers[0]?.id ?? '') }));
+  }, []);
+  useEffect(() => { load().catch(() => {}); }, [load]);
+
+  const flash = (ok: boolean, m: string) => { setMsg({ ok, m }); setTimeout(() => setMsg(null), 3500); };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/transactions', { body: { ...f, type, amount: Number(f.amount), payer_id: Number(f.payer_id) } });
+      setF({ ...f, amount: '', note: '' }); flash(true, 'تم الحفظ، وتحدثت صفحة الأعضاء'); load();
+    } catch (x) { flash(false, (x as Error).message); }
+  };
+  const doCancel = async () => {
+    if (!cancel) return;
+    try { await api(`/api/admin/transactions/${cancel.id}/cancel`, { body: { reason: cancel.reason } }); setCancel(null); flash(true, 'أُلغيت الحركة وبقي أثرها في السجل'); load(); }
+    catch (x) { flash(false, (x as Error).message); }
+  };
+
+  return (
+    <>
+      <div className="head top"><h2>الحركات</h2></div>
+      {msg && <div className={`alert ${msg.ok ? 'ok' : 'err'}`}>{msg.m}</div>}
+      <form className="card form" onSubmit={save}>
+        <h3>إضافة حركة جديدة</h3>
+        <div className="seg">
+          <button type="button" className={type === 'income' ? 'on inc' : ''} onClick={() => setType('income')}>+ مدخول</button>
+          <button type="button" className={type === 'expense' ? 'on exp' : ''} onClick={() => setType('expense')}>− مصروف</button>
+        </div>
+        <div className="fgrid">
+          <label>المبلغ (₪)<input className="input" type="number" inputMode="decimal" min="0.01" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required /></label>
+          <label>التاريخ<input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required /></label>
+          <label>مسؤول الدفع<select className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })}>{payers.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.duty}</option>)}</select></label>
+          <label>البند<select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+          <label className="wide">ملاحظة (تظهر للأعضاء)<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
+        </div>
+        <button className="btn gold">حفظ الحركة</button>
+      </form>
+
+      <section className="card" style={{ marginTop: 14 }}>
+        <h3>كل الحركات</h3>
+        <table className="tbl">
+          <thead><tr><th>التاريخ</th><th>النوع</th><th>البيان</th><th>المسؤول</th><th>المبلغ</th><th /></tr></thead>
+          <tbody>
+            {list.map((t) => (
+              <tr key={t.id} className={t.status === 'cancelled' ? 'x' : ''}>
+                <td data-label="التاريخ">{fmtDate(t.date)}</td>
+                <td data-label="النوع"><span className={`chip ${t.type === 'income' ? 'i' : 'e'}`}>{t.type === 'income' ? 'مدخول' : 'مصروف'}</span></td>
+                <td data-label="البيان">{t.note || t.category}{t.created_by_name && <small className="muted"> · أدخلها {t.created_by_name}</small>}</td>
+                <td data-label="المسؤول">{t.payer_name}</td>
+                <td data-label="المبلغ"><b className={t.type === 'income' ? 'inc' : 'exp'}>{money(t.amount)}</b></td>
+                <td data-label="">
+                  {t.status === 'cancelled' ? <small className="muted">ملغاة: {t.cancel_reason}</small>
+                    : cancel?.id === t.id ? (
+                      <span className="inl">
+                        <input className="input" autoFocus placeholder="سبب الإلغاء" value={cancel.reason} onChange={(e) => setCancel({ id: t.id, reason: e.target.value })} />
+                        <button className="btn sm danger" onClick={doCancel}>تأكيد</button>
+                        <button className="btn sm ghost" onClick={() => setCancel(null)}>تراجع</button>
+                      </span>
+                    ) : <button className="btn sm ghost" onClick={() => setCancel({ id: t.id, reason: '' })}>إلغاء</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </>
+  );
+}
