@@ -8,6 +8,7 @@ export default function Transactions() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [list, setList] = useState<Tx[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [payers, setPayers] = useState<Payer[]>([]);
   const [type, setType] = useState<'income' | 'expense'>('income');
   const [f, setF] = useState({ amount: '', date: today(), payer_id: '', category: CATEGORIES[0], note: '' });
@@ -16,8 +17,8 @@ export default function Transactions() {
 
   const load = useCallback(async () => {
     const [a, b] = await Promise.all([api<{ list: Tx[] }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
-    setList(a.list); setPayers(b.payers);
-    setF((x) => (x.payer_id ? x : { ...x, payer_id: String(b.payers[0]?.id ?? '') }));
+    setList(a.list); setPayers(b.payers); setLoaded(true);
+    setF((x) => (b.payers.some(p => String(p.id) === x.payer_id) ? x : { ...x, payer_id: '' }));
   }, []);
   useEffect(() => { load().catch((e) => setMsg({ok:false,m:e.message})); }, [load]);
 
@@ -25,7 +26,7 @@ export default function Transactions() {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pending.current) return;
+    if (pending.current || !loaded || !f.payer_id) return;
     pending.current = true; setBusy(true);
     try {
       await api('/api/admin/transactions', { body: { ...f, type, amount: Number(f.amount), payer_id: Number(f.payer_id) } });
@@ -52,11 +53,13 @@ export default function Transactions() {
         <div className="fgrid">
           <label>المبلغ (₪)<input className="input" type="number" inputMode="decimal" min="0.01" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required /></label>
           <label>التاريخ<input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required /></label>
-          <label>مسؤول الدفع<select className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })}>{payers.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.duty}</option>)}</select></label>
+          <label>مسؤول الدفع<select className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })} required disabled={!loaded || !payers.length}><option value="">اختر مسؤول الدفع</option>{payers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label>البند<select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
           <label className="wide">ملاحظة (تظهر للأعضاء)<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
         </div>
-        <button className="btn gold" disabled={busy}>حفظ الحركة</button>
+        {loaded && !payers.length && <p role="alert" className="alert err">لا يوجد مسؤولو دفع. أضف مسؤولًا من الإعدادات.</p>}
+        {!loaded && <button type="button" className="btn ghost" onClick={() => load().catch(e => setMsg({ok:false,m:e.message}))}>إعادة تحميل البيانات</button>}
+        <button className="btn gold" disabled={busy || !loaded || !f.payer_id}>حفظ الحركة</button>
       </form>
 
       <section className="card" style={{ marginTop: 14 }}>
