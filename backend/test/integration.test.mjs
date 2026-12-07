@@ -1,6 +1,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createTestDatabase } = require('./mysql-test-env.cjs');
@@ -60,14 +60,18 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/admin/payers','POST',{name:'QA Payer',duty:'QA Service'},admin.cookie)).status,201);
   const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
   for(const name of ['أبو كريم الشرفا','أبو أدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) assert.equal(payers.data.payers.filter(p=>p.name===name).length,1);
-  const body={type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
+  const body={request_id:randomUUID(),type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
   assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
   assert.equal((await request('/api/admin/transactions','POST',body,editor.cookie,'https://untrusted.invalid')).status,403);
   const tx=await request('/api/admin/transactions','POST',body,editor.cookie);
   assert.equal(tx.status,201);
+  const replay=await request('/api/admin/transactions','POST',body,editor.cookie);
+  assert.equal(replay.status,200);
+  assert.equal(replay.data.id,tx.data.id);
+  assert.equal((await request('/api/admin/transactions','POST',{...body,amount:22},editor.cookie)).status,409);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
   assert.equal((await db.get('SELECT amount FROM transactions WHERE id=?',[tx.data.id])).amount,'12.34');
-  const exp=await request('/api/admin/transactions','POST',{...body,type:'expense',amount:2.11,category:'حارس العمارة'},editor.cookie);
+  const exp=await request('/api/admin/transactions','POST',{...body,request_id:randomUUID(),type:'expense',amount:2.11,category:'حارس العمارة'},editor.cookie);
   assert.equal(exp.status,201);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,10.23);
   assert.equal((await request('/api/admin/transactions/'+exp.data.id+'/cancel','POST',{reason:'QA expense cancellation'},editor.cookie)).status,200);
