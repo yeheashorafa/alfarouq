@@ -191,15 +191,23 @@ route(admin, 'post', '/transactions', async (req, res) => {
   if (b.note != null && (typeof b.note !== 'string' || b.note.trim().length > 200)) return bad(res, 'الملاحظة غير صالحة');
   const category = b.category.trim();
   const note = b.note?.trim() || null;
+  const key = b.request_id;
+  if (typeof key !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) return bad(res, 'معرف الطلب غير صحيح');
+  const hash = crypto.createHash('sha256').update(JSON.stringify([b.type,amount.toFixed(2),b.date,Number(b.payer_id),category,note])).digest('hex');
   const result = await db.transaction(async q => {
+    await q.run('INSERT INTO transaction_requests(user_id,request_key,payload_hash) VALUES(?,?,?) ON DUPLICATE KEY UPDATE request_key=request_key', [req.user.id,key,hash]);
+    const prior = await q.get('SELECT payload_hash,transaction_id FROM transaction_requests WHERE user_id=? AND request_key=? FOR UPDATE',[req.user.id,key]);
+    if (prior.payload_hash !== hash) throw new HttpError(409,'معرف الطلب مستخدم لبيانات مختلفة');
+    if (prior.transaction_id) return {insertId:prior.transaction_id,replayed:true};
     const payer = await q.get('SELECT id,name FROM payers WHERE id=?', [Number(b.payer_id)]);
     if (!payer) throw new HttpError(400, 'اختر مسؤول الدفع');
     const result = await q.run('INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)',
       [b.type, amount.toFixed(2), b.date, payer.id, category, note, req.user.id]);
     await log(req.user.id, 'add', 'أُضيف ' + (b.type === 'income' ? 'مدخول' : 'مصروف') + ' ' + fmt(amount) + ' ₪ — ' + (note || category) + ' — ' + payer.name, q);
+    await q.run('UPDATE transaction_requests SET transaction_id=? WHERE user_id=? AND request_key=?',[result.insertId,req.user.id,key]);
     return result;
   });
-  res.status(201).json({ id: result.insertId });
+  res.status(result.replayed ? 200 : 201).json({ id: result.insertId });
 });
 route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
