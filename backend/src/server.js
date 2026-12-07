@@ -36,6 +36,11 @@ const setS = (k, v) =>
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
 const log = (uid, action, details) =>
   db.prepare('INSERT INTO audit_log(user_id,action,details) VALUES(?,?,?)').run(uid, action, details);
+const atomic = (fn) => {
+  db.exec('BEGIN IMMEDIATE');
+  try { const result = fn(); db.exec('COMMIT'); return result; }
+  catch (err) { db.exec('ROLLBACK'); throw err; }
+};
 const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const bad = (res, error, code = 400) => res.status(code).json({ error });
 const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role });
@@ -178,10 +183,13 @@ admin.post('/transactions', (req, res) => {
   const category = String(b.category || '').trim().slice(0, 40);
   if (!category) return bad(res, 'اختر البند');
   const note = String(b.note || '').trim().slice(0, 200) || null;
-  const r = db.prepare(
+  const r = atomic(() => {
+  const result = db.prepare(
     'INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)'
   ).run(b.type, amount, b.date, payer.id, category, note, req.user.id);
   log(req.user.id, 'add', `أُضيف ${b.type === 'income' ? 'مدخول' : 'مصروف'} ${fmt(amount)} ₪ — ${note || category} — ${payer.name}`);
+  return result;
+  });
   res.status(201).json({ id: Number(r.lastInsertRowid) });
 });
 
@@ -191,8 +199,10 @@ admin.post('/transactions/:id/cancel', (req, res) => {
   if (t.status === 'cancelled') return bad(res, 'الحركة ملغاة مسبقًا');
   const reason = String(req.body?.reason || '').trim().slice(0, 200);
   if (reason.length < 3) return bad(res, 'اكتب سبب الإلغاء');
+  atomic(() => {
   db.prepare("UPDATE transactions SET status='cancelled', cancel_reason=? WHERE id=?").run(reason, t.id);
   log(req.user.id, 'cancel', `أُلغيت حركة ${fmt(t.amount)} ₪ (${t.note || t.category}) — السبب: ${reason}`);
+  });
   res.json({ ok: true });
 });
 
@@ -217,16 +227,19 @@ admin.patch('/users/:id', adminOnly, (req, res) => {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(id);
   if (!u) return bad(res, 'المستخدم غير موجود', 404);
   const { active, password } = req.body || {};
+  if (password !== undefined && (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72)) return bad(res, 'كلمة المرور غير صالحة');
+  if (active !== undefined && typeof active !== 'boolean') return bad(res, 'حالة المستخدم غير صحيحة');
+  if (typeof active === 'boolean' && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
+  atomic(() => {
   if (typeof active === 'boolean') {
-    if (id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
     db.prepare('UPDATE users SET active=? WHERE id=?').run(active ? 1 : 0, id);
     log(req.user.id, 'user', `${active ? 'فُعّل' : 'عُطّل'} حساب المستخدم: ${u.name}`);
   }
   if (password !== undefined) {
-    if (String(password).length < 8) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
     db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(password), 10), id);
     log(req.user.id, 'user', `أُعيد تعيين كلمة مرور: ${u.name}`);
   }
+  });
   res.json({ ok: true });
 });
 
@@ -238,10 +251,12 @@ admin.put('/settings', adminOnly, (req, res) => {
   const op = Number(opening);
   if (!String(building || '').trim()) return bad(res, 'اكتب اسم العمارة');
   if (!Number.isFinite(op)) return bad(res, 'الرصيد الافتتاحي غير صحيح');
+  atomic(() => {
   setS('building', String(building).trim().slice(0, 60));
   setS('officer', String(officer || '').trim().slice(0, 60));
   setS('opening_balance', op);
   log(req.user.id, 'settings', 'تم تحديث إعدادات اللوحة');
+  });
   res.json({ ok: true });
 });
 
