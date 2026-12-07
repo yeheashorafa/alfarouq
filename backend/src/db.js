@@ -81,6 +81,8 @@ function init() {
         await connection.query(statement);
       }
       await q.run('INSERT IGNORE INTO schema_migrations(version) VALUES(?)', [1]);
+      await connection.query("CREATE TABLE IF NOT EXISTS transaction_requests (user_id INT UNSIGNED NOT NULL, request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, payload_hash CHAR(64) CHARACTER SET ascii NOT NULL, transaction_id INT UNSIGNED NULL, PRIMARY KEY(user_id,request_key), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(transaction_id) REFERENCES transactions(id)) ENGINE=InnoDB");
+      await q.run('INSERT IGNORE INTO schema_migrations(version) VALUES(?)', [3]);
       await connection.beginTransaction();
       try {
         const defaults = [
@@ -128,9 +130,9 @@ function init() {
 }
 async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
-  const tables = ['schema_migrations','users','payers','transactions','audit_log','settings'];
+  const tables = ['schema_migrations','users','payers','transactions','audit_log','settings','transaction_requests'];
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [2]))) {
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [3]))) {
     throw new Error('Required payer migration missing');
   }
   if (!(await get("SELECT id FROM users WHERE role='admin' AND active=1 LIMIT 1"))) {
@@ -140,7 +142,7 @@ async function verifySchema() {
 async function snapshot() {
   return transaction(async q => {
     const data = {};
-    for (const table of ['schema_migrations','users','payers','transactions','audit_log','settings']) {
+    for (const table of ['schema_migrations','users','payers','transactions','audit_log','settings','transaction_requests']) {
       // Table names are fixed internal constants, never request input.
       data[table] = await q.all('SELECT * FROM ' + table);
     }
