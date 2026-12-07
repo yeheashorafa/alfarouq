@@ -5,7 +5,7 @@ import { ArrowDownLeft, ArrowUpRight, Receipt, TrendingUp, Wallet } from 'lucide
 import type { Summary } from '@/lib/types';
 import { fmtDate, fmtDateTime, money, monthName } from '@/lib/format';
 
-const PAL = ['#17336b', '#4f9fd8', '#c9a24b', '#8fb3e3', '#e8d29a', '#5f7fb8'];
+const PAL = ['var(--n9)', 'var(--sky)', 'var(--gold)', 'var(--inc)', 'var(--warning)', 'var(--exp)'];
 const tip = { background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12, direction: 'rtl' as const };
 
 function Kpi({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: string; value: string; sub?: string; tone: string }) {
@@ -19,7 +19,7 @@ function Kpi({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: 
 
 export default function Dashboard({ d, showBalance = false }: { d: Summary; showBalance?: boolean }) {
   const [f, setF] = useState<'all' | 'income' | 'expense'>('all');
-  const series = useMemo(() => d.monthly.map((m) => ({ ...m, label: monthName(m.month) })), [d.monthly]);
+  const series = useMemo(() => d.monthly.map((m) => ({ ...m, label: `${monthName(m.month)} ${m.month.slice(0,4)}` })), [d.monthly]);
   const cur = d.monthly[d.monthly.length - 1];
   const catTotal = d.categories.reduce((s, c) => s + c.value, 0);
   const rows = d.recent.filter((t) => f === 'all' || t.type === f);
@@ -49,12 +49,12 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                     <XAxis dataKey="label" reversed tickLine={false} axisLine={false} />
                     <YAxis orientation="right" tickLine={false} axisLine={false} width={48} />
                     <Tooltip contentStyle={tip} formatter={(v) => money(Number(v))} cursor={{ fill: 'rgba(79,159,216,.08)' }} />
-                    <Bar name="مدخولات" dataKey="income" fill="#4f9fd8" radius={[6, 6, 0, 0]} />
-                    <Bar name="مخرجات" dataKey="expense" fill="#c9a24b" radius={[6, 6, 0, 0]} />
+                    <Bar name="مدخولات" dataKey="income" fill="var(--inc)" radius={[6, 6, 0, 0]} />
+                    <Bar name="مخرجات" dataKey="expense" fill="var(--exp)" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="legend"><span><i style={{ background: '#4f9fd8' }} />مدخولات</span><span><i style={{ background: '#c9a24b' }} />مخرجات</span></div>
+              <div className="legend"><span><i style={{ background: 'var(--inc)' }} />مدخولات</span><span><i style={{ background: 'var(--exp)' }} />مخرجات</span></div>
             </div>
             <div className="card">
               <h3>توزيع المصروفات</h3>
@@ -105,17 +105,12 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
               <div className="chart">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={series}>
-                    <defs>
-                      <linearGradient id="gb" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#c9a24b" stopOpacity={0.45} />
-                        <stop offset="95%" stopColor="#c9a24b" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
+                    
                     <CartesianGrid vertical={false} />
                     <XAxis dataKey="label" reversed tickLine={false} axisLine={false} />
                     <YAxis orientation="right" tickLine={false} axisLine={false} width={48} />
                     <Tooltip contentStyle={tip} formatter={(v) => money(Number(v))} />
-                    <Area name="الرصيد" type="monotone" dataKey="balance" stroke="#c9a24b" strokeWidth={3} fill="url(#gb)" />
+                    <Area name="الرصيد" type="monotone" dataKey="balance" stroke="var(--n9)" strokeWidth={3} fill="var(--sky)" fillOpacity={0.12} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
