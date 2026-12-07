@@ -3,6 +3,9 @@ const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const db = require('./db');
 
 const SECRET = process.env.JWT_SECRET;
@@ -164,7 +167,7 @@ admin.post('/transactions', (req, res) => {
     'INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)'
   ).run(b.type, amount, b.date, payer.id, category, note, req.user.id);
   log(req.user.id, 'add', `أُضيف ${b.type === 'income' ? 'مدخول' : 'مصروف'} ${fmt(amount)} ₪ — ${note || category} — ${payer.name}`);
-  res.status(201).json({ id: r.lastInsertRowid });
+  res.status(201).json({ id: Number(r.lastInsertRowid) });
 });
 
 admin.post('/transactions/:id/cancel', (req, res) => {
@@ -234,9 +237,16 @@ admin.post('/share/regenerate', adminOnly, (req, res) => {
   res.json({ token });
 });
 
+admin.get('/backup', adminOnly, (req, res) => {
+  const tmp = path.join(os.tmpdir(), `alfarouq-${Date.now()}.db`);
+  db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+  res.download(tmp, `alfarouq-${new Date().toISOString().slice(0, 10)}.db`, () => fs.unlink(tmp, () => {}));
+});
+
 app.use('/api/admin', admin);
+app.get('/', (req, res) => res.type('text').send('alfarouq-api OK'));
 app.use('/api', (req, res) => bad(res, 'غير موجود', 404));
 app.use((err, req, res, next) => { console.error(err); bad(res, 'خطأ في الخادم', 500); });
 
 const port = Number(process.env.PORT || 4000);
-app.listen(port, '127.0.0.1', () => console.log(`API على المنفذ ${port}`));
+app.listen(port, () => console.log(`API على المنفذ ${port}`));

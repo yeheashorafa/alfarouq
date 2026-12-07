@@ -68,6 +68,14 @@ export default function SettingsPage() {
         )}
       </section>
 
+      {isAdmin && (
+        <section className="card" style={{ marginTop: 14 }}>
+          <h3>نسخة احتياطية</h3>
+          <p className="muted">حمّل نسخة من قاعدة البيانات بين وقت وآخر واحتفظ بها على جهازك.</p>
+          <a className="btn ghost" href="/api/admin/backup" download>تنزيل نسخة احتياطية</a>
+        </section>
+      )}
+
       <section className="card" style={{ marginTop: 14 }}>
         <h3>تغيير كلمة مروري</h3>
         <div className="fgrid">

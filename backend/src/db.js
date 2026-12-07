@@ -1,13 +1,13 @@
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite'); // مدمجة في Node 22 — لا تحتاج تثبيت
+const bcrypt = require('bcryptjs');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
 const dir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(dir, { recursive: true });
-const db = new Database(path.join(dir, 'alfarouq.db'));
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+const db = new DatabaseSync(path.join(dir, 'alfarouq.db'));
+db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(
@@ -59,6 +59,12 @@ if (!db.prepare('SELECT 1 FROM payers LIMIT 1').get()) {
   ins.run('أبو أدم الحلاق', 'مياه خارجي');
   ins.run('أبو العز شحادة', 'مياه داخلي');
   ins.run('أبو مصعب صبح', 'خدمات');
+}
+
+// إنشاء أول مدير من متغيرات البيئة (الاستضافة المُدارة بدون SSH)
+const { ADMIN_USERNAME: au, ADMIN_NAME: an, ADMIN_PASSWORD: ap } = process.env;
+if (au && an && ap && ap.length >= 8 && !db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+  db.prepare("INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,'admin')").run(au, an, bcrypt.hashSync(ap, 10));
 }
 
 module.exports = db;

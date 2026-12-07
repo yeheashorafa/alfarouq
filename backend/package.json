@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "main": "src/server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node src/server.js",
     "create-admin": "node scripts/create-admin.js",
@@ -10,7 +13,6 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^13.2.0",
     "cookie-parser": "^1.4.7",
     "express": "^4.22.3",
     "jsonwebtoken": "^9.0.3"
