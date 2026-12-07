@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const db = require('./db');
+const { validDate, validPassword, validId, validAmount } = require('./validation');
 
 const SECRET = process.env.JWT_SECRET;
 if (!SECRET || SECRET.length < 24) {
@@ -93,8 +94,8 @@ app.get('/api/auth/me', auth, (req, res) => res.json({ user: pub(req.user) }));
 
 app.post('/api/auth/password', auth, (req, res) => {
   const { current = '', next = '' } = req.body || {};
-  if (!bcrypt.compareSync(String(current), req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');
-  if (String(next).length < 8) return bad(res, 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف');
+  if (typeof current !== 'string' || Buffer.byteLength(current) > 72 || !bcrypt.compareSync(current, req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');
+  if (!validPassword(next)) return bad(res, 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف');
   db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(next), 10), req.user.id);
   res.json({ ok: true });
 });
@@ -111,7 +112,7 @@ function summary() {
   const income = sum(act, 'income');
   const expense = sum(act, 'expense');
 
-  const months = {};
+  const months = Object.create(null);
   act.forEach((t) => { (months[t.date.slice(0, 7)] ??= { income: 0, expense: 0 })[t.type] += t.amount; });
   let run = opening;
   const monthly = Object.keys(months).sort().map((m) => {
@@ -119,7 +120,7 @@ function summary() {
     return { month: m, income: months[m].income, expense: months[m].expense, balance: run };
   });
 
-  const cat = {};
+  const cat = Object.create(null);
   act.filter((t) => t.type === 'expense').forEach((t) => { cat[t.category] = (cat[t.category] || 0) + t.amount; });
   const categories = Object.entries(cat).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
 
@@ -174,10 +175,11 @@ admin.get('/transactions', (req, res) => {
 
 admin.post('/transactions', (req, res) => {
   const b = req.body || {};
+  if (!validAmount(b.amount)) return bad(res, 'المبلغ غير صحيح');
   const amount = Math.round(Number(b.amount) * 100) / 100;
   if (!['income', 'expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
-  if (!(amount > 0) || amount > 1e7) return bad(res, 'المبلغ غير صحيح');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || isNaN(Date.parse(b.date)) || new Date(b.date).toISOString().slice(0, 10) !== b.date) return bad(res, 'التاريخ غير صحيح');
+  if (!validDate(b.date)) return bad(res, 'التاريخ غير صحيح');
+  if (!validId(b.payer_id)) return bad(res, 'اختر مسؤول الدفع');
   const payer = db.prepare('SELECT * FROM payers WHERE id=?').get(Number(b.payer_id));
   if (!payer) return bad(res, 'اختر مسؤول الدفع');
   const category = String(b.category || '').trim().slice(0, 40);
@@ -194,6 +196,7 @@ admin.post('/transactions', (req, res) => {
 });
 
 admin.post('/transactions/:id/cancel', (req, res) => {
+  if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const t = db.prepare('SELECT * FROM transactions WHERE id=?').get(Number(req.params.id));
   if (!t) return bad(res, 'الحركة غير موجودة', 404);
   if (t.status === 'cancelled') return bad(res, 'الحركة ملغاة مسبقًا');
@@ -211,9 +214,9 @@ admin.get('/users', adminOnly, (req, res) =>
 
 admin.post('/users', adminOnly, (req, res) => {
   const { username = '', name = '', password = '', role = 'editor' } = req.body || {};
-  if (!/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
-  if (!String(name).trim()) return bad(res, 'اكتب الاسم');
-  if (String(password).length < 8) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
+  if (typeof username !== 'string' || !/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
+  if (typeof name !== 'string' || !name.trim() || name.length > 60) return bad(res, 'اكتب الاسم');
+  if (!validPassword(password)) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
   if (!['admin', 'editor'].includes(role)) return bad(res, 'صلاحية غير صحيحة');
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) return bad(res, 'اسم المستخدم مستخدم مسبقًا');
   db.prepare('INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,?)')
@@ -223,6 +226,7 @@ admin.post('/users', adminOnly, (req, res) => {
 });
 
 admin.patch('/users/:id', adminOnly, (req, res) => {
+  if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const id = Number(req.params.id);
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(id);
   if (!u) return bad(res, 'المستخدم غير موجود', 404);
