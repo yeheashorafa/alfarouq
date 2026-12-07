@@ -1,0 +1,42 @@
+import {test,expect} from '@playwright/test';
+import {randomBytes} from 'node:crypto';
+test('admin and editor workflows on isolated data',async({page})=>{
+ const password=process.env.QA_ADMIN_PASSWORD!;
+ const editorPassword=randomBytes(16).toString('hex');
+ await page.goto('/admin/login');
+ await page.getByLabel('اسم المستخدم').fill('qa_admin');
+ await page.getByLabel('كلمة المرور').fill(password);
+ await page.getByRole('button',{name:'دخول',exact:true}).click();
+ await expect(page.getByRole('heading',{name:/أهلًا/})).toBeVisible();
+ await page.goto('/admin/users');
+ await page.getByLabel('الاسم',{exact:true}).fill('QA Editor');
+ await page.getByLabel('اسم المستخدم (إنجليزي)').fill('qa_editor');
+ await page.getByLabel('كلمة المرور (8 أحرف+)').fill(editorPassword);
+ await page.getByRole('button',{name:'إضافة',exact:true}).click();
+ await expect(page.getByText('QA Editor',{exact:false}).first()).toBeVisible();
+ await page.getByRole('button',{name:'تسجيل الخروج'}).click();
+ await expect(page).toHaveURL(/login/);
+ await page.getByLabel('اسم المستخدم').fill('qa_editor');
+ await page.getByLabel('كلمة المرور').fill(editorPassword);
+ await page.getByRole('button',{name:'دخول',exact:true}).click();
+ await expect(page.getByRole('heading',{name:/أهلًا/})).toBeVisible();
+ expect((await page.request.get('/api/admin/users')).status()).toBe(403);
+ await page.goto('/admin/transactions');
+ await page.getByLabel('المبلغ (₪)').fill('12.34');
+ await page.getByLabel('ملاحظة (تظهر للأعضاء)').fill('QA transaction');
+ await page.getByRole('button',{name:'حفظ الحركة'}).click();
+ const row=page.getByRole('row').filter({hasText:'QA transaction'});
+ await expect(row).toBeVisible();
+ await row.getByRole('button',{name:'إلغاء',exact:true}).click();
+ await row.getByPlaceholder('سبب الإلغاء').fill('QA cancellation');
+ await row.getByRole('button',{name:'تأكيد'}).click();
+ await expect(row.getByText(/ملغاة/)).toBeVisible();
+ for(const width of [320,375,430,768,1024,1366,1920]){
+  await page.setViewportSize({width,height:900});
+  for(const route of ['/admin','/admin/transactions','/admin/settings']){
+   await page.goto(route);
+   await expect(page.getByRole('heading',{level:2}).first()).toBeVisible();
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),route+' width '+width).toBeTruthy();
+  }
+ }
+});
