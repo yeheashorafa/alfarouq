@@ -80,7 +80,7 @@ background:var(--n9)}
 .tbl{width:100%;border-collapse:collapse;font-size:14px}
 .tbl th{color:var(--muted);font-weight:500;text-align:start;padding:8px;border-bottom:1px solid var(--line)}
 .tbl td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
-.tbl tr.x td{opacity:.55}.tbl tr.x td b{text-decoration:line-through}
+.tbl tr.x td{opacity:1;background:var(--bg);color:var(--text)}.tbl tr.x td b{text-decoration:line-through}
 .chip{font-size:12px;padding:1px 10px;border-radius:20px}
 .chip.i{background:rgba(18,147,106,.14);color:var(--inc)}.chip.e{background:rgba(209,73,63,.14);color:var(--exp)}
 @media(max-width:640px){
