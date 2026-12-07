@@ -14,7 +14,7 @@ export default function PublicPage() {
 
   useEffect(() => {
     let on = true;
-    const load = () => api<Summary>(`/api/public/${token}`).then((x) => { if (on) { setD(x); setErr(''); } }).catch((e) => { if (on) setErr(e.message); });
+    const load = () => api<Summary>(`/api/public/${token}`).then((x) => { if (on) { setD(x); setErr(''); } }).catch((e) => { if (on) { setErr(e.message); if (e.status === 404 || e.status === 401) setD(null); } });
     load();
     const t = setInterval(load, 60000);
     return () => { on = false; clearInterval(t); };
@@ -45,6 +45,7 @@ export default function PublicPage() {
         </div>
       </header>
       <main className="container page">
+        {err && <div role="alert" className="alert err">تعذر تحديث البيانات: {err}</div>}
         <Dashboard d={d} />
         <footer className="foot">كل حركة مسجلة بتاريخها، والحركات لا تُحذف بل تُلغى مع بقاء أثرها في السجل.</footer>
       </main>
