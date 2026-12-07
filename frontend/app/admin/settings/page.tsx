@@ -71,8 +71,8 @@ export default function SettingsPage() {
       {isAdmin && (
         <section className="card" style={{ marginTop: 14 }}>
           <h3>نسخة احتياطية</h3>
-          <p className="muted">حمّل نسخة من قاعدة البيانات بين وقت وآخر واحتفظ بها على جهازك.</p>
-          <a className="btn ghost" href="/api/admin/backup" download>تنزيل نسخة احتياطية</a>
+          <p className="muted">حمّل تصدير JSON لبيانات النظام واحتفظ به في مكان آمن. يتضمن بيانات حساسة. للاستعادة الكاملة استخدم النسخ الاحتياطية لقاعدة MySQL على الاستضافة.</p>
+          <a className="btn ghost" href="/api/admin/backup" download>تنزيل نسخة JSON</a>
         </section>
       )}
 
