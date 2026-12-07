@@ -1,11 +1,14 @@
-// نسخة احتياطية (للتشغيل اليدوي أو عبر cron). تحتفظ بآخر 14 نسخة.
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const db = require('../src/db');
-const dir = path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'backups');
-fs.mkdirSync(dir, { recursive: true });
-const file = path.join(dir, `alfarouq-${new Date().toISOString().slice(0, 10)}.db`);
-if (fs.existsSync(file)) fs.unlinkSync(file);
-db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-fs.readdirSync(dir).filter((f) => f.endsWith('.db')).sort().slice(0, -14).forEach((f) => fs.unlinkSync(path.join(dir, f)));
-console.log('تم:', file);
+const crypto = require('node:crypto');
+async function main() {
+  const dir = process.env.BACKUP_DIR || path.join(__dirname, '..', 'data', 'backups');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const filename = 'alfarouq-' + new Date().toISOString().replace(/[:.]/g,'-') + '-' + crypto.randomBytes(4).toString('hex') + '.json';
+  const file = path.join(dir,filename);
+  const snapshot = await db.snapshot();
+  fs.writeFileSync(file, JSON.stringify(snapshot,null,2), { flag:'wx',mode:0o600 });
+  console.log('Backup saved:', file);
+}
+main().catch(err => { console.error('Backup failed:', err.code || err.name); process.exitCode=1; }).finally(() => db.close());
