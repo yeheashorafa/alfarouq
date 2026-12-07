@@ -18,7 +18,6 @@ before(async () => {
   Object.assign(process.env, isolated.env);
   const app = require('../src/server');
   db = require('../src/db');
-  await db.init();
   server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   base = 'http://127.0.0.1:' + server.address().port;
@@ -36,6 +35,9 @@ async function request(path, method = 'GET', body, cookie, origin) {
   return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
 }
 test('authentication, roles, financial lifecycle and negative cases', async () => {
+  const health=await request('/api/health');
+  assert.equal(health.status,200);
+  assert.equal(health.data.schemaReady,true);
   assert.equal((await request('/api/admin/summary')).status, 401);
   assert.equal((await request('/api/auth/login','POST',{username:'test_admin',password:'incorrect'})).status,401);
   const admin = await request('/api/auth/login','POST',{username:'test_admin',password});
@@ -57,6 +59,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal(initial.data.count,0);
   assert.equal((await request('/api/admin/payers','POST',{name:'QA Payer',duty:'QA Service'},admin.cookie)).status,201);
   const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
+  for(const name of ['أبو كريم الشرفا','أبو أدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) assert.equal(payers.data.payers.filter(p=>p.name===name).length,1);
   const body={type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
   assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
   assert.equal((await request('/api/admin/transactions','POST',body,editor.cookie,'https://untrusted.invalid')).status,403);
@@ -64,7 +67,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal(tx.status,201);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
   assert.equal((await db.get('SELECT amount FROM transactions WHERE id=?',[tx.data.id])).amount,'12.34');
-  const exp=await request('/api/admin/transactions','POST',{...body,type:'expense',amount:2.11},editor.cookie);
+  const exp=await request('/api/admin/transactions','POST',{...body,type:'expense',amount:2.11,category:'حارس العمارة'},editor.cookie);
   assert.equal(exp.status,201);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,10.23);
   assert.equal((await request('/api/admin/transactions/'+exp.data.id+'/cancel','POST',{reason:'QA expense cancellation'},editor.cookie)).status,200);
