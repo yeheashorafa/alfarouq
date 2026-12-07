@@ -1,0 +1,68 @@
+import { test, after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const dir = mkdtempSync(join(tmpdir(), 'alfarouq-test-'));
+const password = randomBytes(24).toString('hex');
+process.env.DATA_DIR = dir;
+process.env.JWT_SECRET = randomBytes(32).toString('hex');
+process.env.ADMIN_USERNAME = 'test_admin';
+process.env.ADMIN_NAME = 'Test Admin';
+process.env.ADMIN_PASSWORD = password;
+process.env.COOKIE_SECURE = 'false';
+process.env.APP_ORIGINS = 'http://localhost:3000';
+let server, base, db;
+before(async () => {
+  const app = require('../src/server');
+  db = require('../src/db');
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+after(async () => {
+  if (server) await new Promise(resolve => server.close(resolve));
+  db?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+async function request(path, method = 'GET', body, cookie, origin) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers.Cookie = cookie;
+  if (origin) headers.Origin = origin;
+  const response = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
+}
+test('authentication, roles, financial lifecycle and negative cases', async () => {
+  assert.equal((await request('/api/admin/summary')).status, 401);
+  assert.equal((await request('/api/auth/login','POST',{username:'test_admin',password:'incorrect'})).status,401);
+  const admin = await request('/api/auth/login','POST',{username:'test_admin',password});
+  assert.equal(admin.status,200);
+  assert.equal(admin.data.user.role,'admin');
+  assert.ok(admin.cookie);
+  assert.equal((await request('/api/admin/users','GET',undefined,admin.cookie)).status,200);
+  const editorPassword = randomBytes(24).toString('hex');
+  assert.equal((await request('/api/admin/users','POST',{username:'test_editor',name:'Test Editor',password:editorPassword,role:'editor'},admin.cookie)).status,201);
+  const editor = await request('/api/auth/login','POST',{username:'test_editor',password:editorPassword});
+  assert.equal(editor.data.user.role,'editor');
+  assert.equal((await request('/api/admin/users','GET',undefined,editor.cookie)).status,403);
+  assert.equal((await request('/api/admin/backup','GET',undefined,editor.cookie)).status,403);
+  assert.equal((await request('/api/admin/payers','POST',{name:'Test',duty:'Test'},editor.cookie)).status,403);
+  assert.equal((await request('/api/admin/settings','PUT',{building:'Test',opening:0},editor.cookie)).status,403);
+  const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
+  const body={type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
+  assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
+  assert.equal((await request('/api/admin/transactions','POST',body,editor.cookie,'https://untrusted.invalid')).status,403);
+  const tx=await request('/api/admin/transactions','POST',body,editor.cookie);
+  assert.equal(tx.status,201);
+  assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
+  assert.equal((await request('/api/admin/transactions/'+tx.data.id+'/cancel','POST',{reason:'Test cancellation'},editor.cookie)).status,200);
+  assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,0);
+  const jwt=require('jsonwebtoken');
+  const expired=jwt.sign({uid:admin.data.user.id},process.env.JWT_SECRET,{expiresIn:-1});
+  assert.equal((await request('/api/auth/me','GET',undefined,'token='+expired)).status,401);
+  assert.equal((await request('/api/auth/logout','POST',{},editor.cookie)).status,200);
+});
