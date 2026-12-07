@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS audit_log(
 );
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
+CREATE INDEX IF NOT EXISTS idx_tx_payer ON transactions(payer_id);
+CREATE INDEX IF NOT EXISTS idx_tx_status_date ON transactions(status,date);
 `);
 
 const seed = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)');

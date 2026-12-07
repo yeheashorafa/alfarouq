@@ -1,0 +1,43 @@
+name: QA
+on:
+  push:
+    branches: [audit/security-ui-qa]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend
+      - run: npm run test:coverage
+        working-directory: backend
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run test:unit
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+        env:
+          API_URL: https://alfarouq-api.dnine9.com
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: |
+          export QA_ADMIN_PASSWORD="$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")"
+          echo "::add-mask::$QA_ADMIN_PASSWORD"
+          npm run test:e2e
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          if-no-files-found: ignore

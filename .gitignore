@@ -2,3 +2,12 @@ node_modules
 data
 .env
 .next
+
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+*.db
+*.db-wal
+*.db-shm

@@ -1,10 +1,12 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { api } from '@/lib/api';
 import { CATEGORIES, fmtDate, money, today } from '@/lib/format';
 import type { Payer, Tx } from '@/lib/types';
 
 export default function Transactions() {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [list, setList] = useState<Tx[]>([]);
   const [payers, setPayers] = useState<Payer[]>([]);
   const [type, setType] = useState<'income' | 'expense'>('income');
@@ -17,21 +19,24 @@ export default function Transactions() {
     setList(a.list); setPayers(b.payers);
     setF((x) => (x.payer_id ? x : { ...x, payer_id: String(b.payers[0]?.id ?? '') }));
   }, []);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch((e) => setMsg({ok:false,m:e.message})); }, [load]);
 
   const flash = (ok: boolean, m: string) => { setMsg({ ok, m }); setTimeout(() => setMsg(null), 3500); };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pending.current) return;
+    pending.current = true; setBusy(true);
     try {
       await api('/api/admin/transactions', { body: { ...f, type, amount: Number(f.amount), payer_id: Number(f.payer_id) } });
-      setF({ ...f, amount: '', note: '' }); flash(true, 'تم الحفظ، وتحدثت صفحة الأعضاء'); load();
-    } catch (x) { flash(false, (x as Error).message); }
+      setF({ ...f, amount: '', note: '' }); flash(true, 'تم الحفظ، وتحدثت صفحة الأعضاء'); await load();
+    } catch (x) { flash(false, (x as Error).message); } finally { pending.current = false; setBusy(false); }
   };
   const doCancel = async () => {
-    if (!cancel) return;
-    try { await api(`/api/admin/transactions/${cancel.id}/cancel`, { body: { reason: cancel.reason } }); setCancel(null); flash(true, 'أُلغيت الحركة وبقي أثرها في السجل'); load(); }
-    catch (x) { flash(false, (x as Error).message); }
+    if (!cancel || pending.current) return;
+    pending.current = true; setBusy(true);
+    try { await api(`/api/admin/transactions/${cancel.id}/cancel`, { body: { reason: cancel.reason } }); setCancel(null); flash(true, 'أُلغيت الحركة وبقي أثرها في السجل'); await load(); }
+    catch (x) { flash(false, (x as Error).message); } finally { pending.current = false; setBusy(false); }
   };
 
   return (
@@ -51,7 +56,7 @@ export default function Transactions() {
           <label>البند<select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
           <label className="wide">ملاحظة (تظهر للأعضاء)<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
         </div>
-        <button className="btn gold">حفظ الحركة</button>
+        <button className="btn gold" disabled={busy}>حفظ الحركة</button>
       </form>
 
       <section className="card" style={{ marginTop: 14 }}>
@@ -71,7 +76,7 @@ export default function Transactions() {
                     : cancel?.id === t.id ? (
                       <span className="inl">
                         <input className="input" autoFocus placeholder="سبب الإلغاء" value={cancel.reason} onChange={(e) => setCancel({ id: t.id, reason: e.target.value })} />
-                        <button className="btn sm danger" onClick={doCancel}>تأكيد</button>
+                        <button className="btn sm danger" onClick={doCancel} disabled={busy}>تأكيد</button>
                         <button className="btn sm ghost" onClick={() => setCancel(null)}>تراجع</button>
                       </span>
                     ) : <button className="btn sm ghost" onClick={() => setCancel({ id: t.id, reason: '' })}>إلغاء</button>}

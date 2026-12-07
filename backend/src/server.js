@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const db = require('./db');
+const { validDate, validPassword, validId, validAmount } = require('./validation');
 
 const SECRET = process.env.JWT_SECRET;
 if (!SECRET || SECRET.length < 24) {
@@ -17,6 +18,17 @@ if (!SECRET || SECRET.length < 24) {
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('origin');
+    const allowed = (process.env.APP_ORIGINS || 'https://alfarouq.dnine9.com').split(',').map(x => x.trim());
+    if (origin && !allowed.includes(origin)) return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
+    if (req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
+    if (req.is('application/x-www-form-urlencoded') || req.is('multipart/form-data') || req.is('text/plain')) return res.status(415).json({ error: 'نوع البيانات غير مدعوم' });
+  }
+  next();
+});
 app.use(express.json({ limit: '50kb' }));
 app.use(cookieParser());
 
@@ -25,25 +37,34 @@ const setS = (k, v) =>
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
 const log = (uid, action, details) =>
   db.prepare('INSERT INTO audit_log(user_id,action,details) VALUES(?,?,?)').run(uid, action, details);
+const atomic = (fn) => {
+  db.exec('BEGIN IMMEDIATE');
+  try { const result = fn(); db.exec('COMMIT'); return result; }
+  catch (err) { db.exec('ROLLBACK'); throw err; }
+};
 const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const bad = (res, error, code = 400) => res.status(code).json({ error });
 const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role });
 
 /* ---------- المصادقة ---------- */
 const fails = new Map();
+const sweep = setInterval(() => { for (const [k, v] of fails) if (v.t <= Date.now()) fails.delete(k); }, 60_000);
+sweep.unref();
 app.post('/api/auth/login', (req, res) => {
   const { username = '', password = '' } = req.body || {};
-  const key = req.ip + '|' + String(username).toLowerCase();
+  if (typeof username !== 'string' || typeof password !== 'string' || username.length > 30 || Buffer.byteLength(password) > 72) return bad(res, 'بيانات الدخول غير صحيحة', 400);
+  const key = req.ip + '|' + username.trim().toLowerCase();
   const f = fails.get(key);
   const locked = f && f.t > Date.now();
   if (locked && f.n >= 5) return bad(res, 'محاولات كثيرة، حاول بعد 15 دقيقة', 429);
   const u = db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(String(username).trim());
   if (!u || !bcrypt.compareSync(String(password), u.password_hash)) {
+    if (!fails.has(key) && fails.size >= 10000) return bad(res, 'محاولات كثيرة، حاول لاحقًا', 429);
     fails.set(key, { n: (locked ? f.n : 0) + 1, t: Date.now() + 15 * 60000 });
     return bad(res, 'اسم المستخدم أو كلمة المرور غير صحيحة', 401);
   }
   fails.delete(key);
-  const token = jwt.sign({ uid: u.id }, SECRET, { expiresIn: '7d' });
+  const token = jwt.sign({ uid: u.id }, SECRET, { algorithm: 'HS256', expiresIn: '7d' });
   res.cookie('token', token, {
     httpOnly: true, sameSite: 'lax', path: '/',
     secure: process.env.COOKIE_SECURE === 'true', maxAge: 7 * 864e5,
@@ -52,13 +73,13 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  res.clearCookie('token', { path: '/' });
+  res.clearCookie('token', { path: '/', httpOnly: true, sameSite: 'lax', secure: process.env.COOKIE_SECURE === 'true' });
   res.json({ ok: true });
 });
 
 function auth(req, res, next) {
   try {
-    const { uid } = jwt.verify(req.cookies.token || '', SECRET);
+    const { uid } = jwt.verify(req.cookies.token || '', SECRET, { algorithms: ['HS256'] });
     const u = db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(uid);
     if (!u) throw new Error('no user');
     req.user = u;
@@ -73,8 +94,8 @@ app.get('/api/auth/me', auth, (req, res) => res.json({ user: pub(req.user) }));
 
 app.post('/api/auth/password', auth, (req, res) => {
   const { current = '', next = '' } = req.body || {};
-  if (!bcrypt.compareSync(String(current), req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');
-  if (String(next).length < 8) return bad(res, 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف');
+  if (typeof current !== 'string' || Buffer.byteLength(current) > 72 || !bcrypt.compareSync(current, req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');
+  if (!validPassword(next)) return bad(res, 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف');
   db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(next), 10), req.user.id);
   res.json({ ok: true });
 });
@@ -91,7 +112,7 @@ function summary() {
   const income = sum(act, 'income');
   const expense = sum(act, 'expense');
 
-  const months = {};
+  const months = Object.create(null);
   act.forEach((t) => { (months[t.date.slice(0, 7)] ??= { income: 0, expense: 0 })[t.type] += t.amount; });
   let run = opening;
   const monthly = Object.keys(months).sort().map((m) => {
@@ -99,7 +120,7 @@ function summary() {
     return { month: m, income: months[m].income, expense: months[m].expense, balance: run };
   });
 
-  const cat = {};
+  const cat = Object.create(null);
   act.filter((t) => t.type === 'expense').forEach((t) => { cat[t.category] = (cat[t.category] || 0) + t.amount; });
   const categories = Object.entries(cat).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
 
@@ -154,30 +175,37 @@ admin.get('/transactions', (req, res) => {
 
 admin.post('/transactions', (req, res) => {
   const b = req.body || {};
+  if (!validAmount(b.amount)) return bad(res, 'المبلغ غير صحيح');
   const amount = Math.round(Number(b.amount) * 100) / 100;
   if (!['income', 'expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
-  if (!(amount > 0) || amount > 1e7) return bad(res, 'المبلغ غير صحيح');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || isNaN(Date.parse(b.date))) return bad(res, 'التاريخ غير صحيح');
+  if (!validDate(b.date)) return bad(res, 'التاريخ غير صحيح');
+  if (!validId(b.payer_id)) return bad(res, 'اختر مسؤول الدفع');
   const payer = db.prepare('SELECT * FROM payers WHERE id=?').get(Number(b.payer_id));
   if (!payer) return bad(res, 'اختر مسؤول الدفع');
   const category = String(b.category || '').trim().slice(0, 40);
   if (!category) return bad(res, 'اختر البند');
   const note = String(b.note || '').trim().slice(0, 200) || null;
-  const r = db.prepare(
+  const r = atomic(() => {
+  const result = db.prepare(
     'INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)'
   ).run(b.type, amount, b.date, payer.id, category, note, req.user.id);
   log(req.user.id, 'add', `أُضيف ${b.type === 'income' ? 'مدخول' : 'مصروف'} ${fmt(amount)} ₪ — ${note || category} — ${payer.name}`);
+  return result;
+  });
   res.status(201).json({ id: Number(r.lastInsertRowid) });
 });
 
 admin.post('/transactions/:id/cancel', (req, res) => {
+  if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const t = db.prepare('SELECT * FROM transactions WHERE id=?').get(Number(req.params.id));
   if (!t) return bad(res, 'الحركة غير موجودة', 404);
   if (t.status === 'cancelled') return bad(res, 'الحركة ملغاة مسبقًا');
   const reason = String(req.body?.reason || '').trim().slice(0, 200);
   if (reason.length < 3) return bad(res, 'اكتب سبب الإلغاء');
+  atomic(() => {
   db.prepare("UPDATE transactions SET status='cancelled', cancel_reason=? WHERE id=?").run(reason, t.id);
   log(req.user.id, 'cancel', `أُلغيت حركة ${fmt(t.amount)} ₪ (${t.note || t.category}) — السبب: ${reason}`);
+  });
   res.json({ ok: true });
 });
 
@@ -186,9 +214,9 @@ admin.get('/users', adminOnly, (req, res) =>
 
 admin.post('/users', adminOnly, (req, res) => {
   const { username = '', name = '', password = '', role = 'editor' } = req.body || {};
-  if (!/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
-  if (!String(name).trim()) return bad(res, 'اكتب الاسم');
-  if (String(password).length < 8) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
+  if (typeof username !== 'string' || !/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
+  if (typeof name !== 'string' || !name.trim() || name.length > 60) return bad(res, 'اكتب الاسم');
+  if (!validPassword(password)) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
   if (!['admin', 'editor'].includes(role)) return bad(res, 'صلاحية غير صحيحة');
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) return bad(res, 'اسم المستخدم مستخدم مسبقًا');
   db.prepare('INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,?)')
@@ -198,20 +226,24 @@ admin.post('/users', adminOnly, (req, res) => {
 });
 
 admin.patch('/users/:id', adminOnly, (req, res) => {
+  if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const id = Number(req.params.id);
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(id);
   if (!u) return bad(res, 'المستخدم غير موجود', 404);
   const { active, password } = req.body || {};
+  if (password !== undefined && (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72)) return bad(res, 'كلمة المرور غير صالحة');
+  if (active !== undefined && typeof active !== 'boolean') return bad(res, 'حالة المستخدم غير صحيحة');
+  if (typeof active === 'boolean' && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
+  atomic(() => {
   if (typeof active === 'boolean') {
-    if (id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
     db.prepare('UPDATE users SET active=? WHERE id=?').run(active ? 1 : 0, id);
     log(req.user.id, 'user', `${active ? 'فُعّل' : 'عُطّل'} حساب المستخدم: ${u.name}`);
   }
   if (password !== undefined) {
-    if (String(password).length < 8) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
     db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(password), 10), id);
     log(req.user.id, 'user', `أُعيد تعيين كلمة مرور: ${u.name}`);
   }
+  });
   res.json({ ok: true });
 });
 
@@ -223,10 +255,12 @@ admin.put('/settings', adminOnly, (req, res) => {
   const op = Number(opening);
   if (!String(building || '').trim()) return bad(res, 'اكتب اسم العمارة');
   if (!Number.isFinite(op)) return bad(res, 'الرصيد الافتتاحي غير صحيح');
+  atomic(() => {
   setS('building', String(building).trim().slice(0, 60));
   setS('officer', String(officer || '').trim().slice(0, 60));
   setS('opening_balance', op);
   log(req.user.id, 'settings', 'تم تحديث إعدادات اللوحة');
+  });
   res.json({ ok: true });
 });
 
@@ -246,7 +280,8 @@ admin.get('/backup', adminOnly, (req, res) => {
 app.use('/api/admin', admin);
 app.get('/', (req, res) => res.type('text').send('alfarouq-api OK'));
 app.use('/api', (req, res) => bad(res, 'غير موجود', 404));
-app.use((err, req, res, next) => { console.error(err); bad(res, 'خطأ في الخادم', 500); });
+app.use((err, req, res, next) => { if (res.headersSent) return next(err); if (err.type === 'entity.parse.failed') return bad(res, 'بيانات JSON غير صحيحة', 400); if (err.type === 'entity.too.large') return bad(res, 'حجم الطلب كبير', 413); console.error(err.name || 'Error'); bad(res, 'خطأ في الخادم', 500); });
 
 const port = Number(process.env.PORT || 4000);
-app.listen(port, () => console.log(`API على المنفذ ${port}`));
+if (require.main === module) app.listen(port, () => console.log(`API على المنفذ ${port}`));
+module.exports = app;
