@@ -82,7 +82,6 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
 
           <section className="row r3">
             {d.payers.map((p) => {
-              const pct = p.received > 0 ? Math.min(100, Math.round((p.spent / p.received) * 100)) : 0;
               return (
                 <div className="card payer" key={p.id}>
                   <div className="ph">
@@ -91,9 +90,6 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                   </div>
                   <div className="st"><span>المستلم</span><b className="inc">{money(p.received)}</b></div>
                   <div className="st"><span>المصروف</span><b className="exp">{money(p.spent)}</b></div>
-                  <div className="st"><span>المتبقي بعهدته</span><b>{money(p.received - p.spent)}</b></div>
-                  <div className="bar"><i style={{ width: `${pct}%` }} /></div>
-                  <div className="cap">صُرف {pct}% مما استلمه</div>
                 </div>
               );
             })}
