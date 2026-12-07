@@ -1,7 +1,7 @@
 name: QA
 on:
   push:
-    branches: [audit/security-ui-qa, feat/mysql-migration, fix/prelaunch-finance-qa, main]
+    branches: [audit/security-ui-qa, feat/mysql-migration, fix/prelaunch-finance-qa, fix/final-release-gates, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -31,14 +31,23 @@ jobs:
       TEST_DB_PASSWORD: qa-local-only
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan Git history for secrets
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --redact --no-banner --log-opts='--all'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
         working-directory: backend
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: backend
       - run: npm run test:coverage
         working-directory: backend
       - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: npm audit --omit=dev --audit-level=high
         working-directory: frontend
       - run: npm run test:unit
         working-directory: frontend

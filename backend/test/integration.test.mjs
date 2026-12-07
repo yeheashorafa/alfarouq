@@ -1,6 +1,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createTestDatabase } = require('./mysql-test-env.cjs');
@@ -60,14 +60,18 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/admin/payers','POST',{name:'QA Payer',duty:'QA Service'},admin.cookie)).status,201);
   const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
   for(const name of ['أبو كريم الشرفا','أبو أدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) assert.equal(payers.data.payers.filter(p=>p.name===name).length,1);
-  const body={type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
+  const body={request_id:randomUUID(),type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
   assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
   assert.equal((await request('/api/admin/transactions','POST',body,editor.cookie,'https://untrusted.invalid')).status,403);
   const tx=await request('/api/admin/transactions','POST',body,editor.cookie);
   assert.equal(tx.status,201);
+  const replay=await request('/api/admin/transactions','POST',body,editor.cookie);
+  assert.equal(replay.status,200);
+  assert.equal(replay.data.id,tx.data.id);
+  assert.equal((await request('/api/admin/transactions','POST',{...body,amount:22},editor.cookie)).status,409);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
   assert.equal((await db.get('SELECT amount FROM transactions WHERE id=?',[tx.data.id])).amount,'12.34');
-  const exp=await request('/api/admin/transactions','POST',{...body,type:'expense',amount:2.11,category:'حارس العمارة'},editor.cookie);
+  const exp=await request('/api/admin/transactions','POST',{...body,request_id:randomUUID(),type:'expense',amount:2.11,category:'حارس العمارة'},editor.cookie);
   assert.equal(exp.status,201);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,10.23);
   assert.equal((await request('/api/admin/transactions/'+exp.data.id+'/cancel','POST',{reason:'QA expense cancellation'},editor.cookie)).status,200);
@@ -80,6 +84,33 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal(snapshot.status,200);
   assert.equal(snapshot.data.format,'alfarouq-mysql-json-v1');
   assert.equal(snapshot.data.data.transactions.length,2);
+  // Restore a real exported snapshot into a second disposable database.
+  const restored=await createTestDatabase();
+  const mysql=require('mysql2/promise');
+  let connection;
+  try {
+    connection=await mysql.createConnection({host:restored.env.DB_HOST,port:Number(restored.env.DB_PORT),user:restored.env.DB_USER,password:restored.env.DB_PASSWORD,database:restored.env.DB_NAME,allowPublicKeyRetrieval:true,timezone:'Z',dateStrings:['DATE']});
+    const fs=require('node:fs');
+    const path=require('node:path');
+    const schema=fs.readFileSync(path.resolve('migrations/001-initial.sql'),'utf8');
+    for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean)) await connection.query(statement);
+    await connection.query("CREATE TABLE transaction_requests (user_id INT UNSIGNED NOT NULL, request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, payload_hash CHAR(64) CHARACTER SET ascii NOT NULL, transaction_id INT UNSIGNED NULL, PRIMARY KEY(user_id,request_key), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(transaction_id) REFERENCES transactions(id)) ENGINE=InnoDB");
+    for(const table of ['schema_migrations','users','payers','transactions','audit_log','settings','transaction_requests']){
+      for(const row of snapshot.data.data[table]){
+        const keys=Object.keys(row);
+        const values=keys.map(k=>typeof row[k]==='string' && (k==='created_at'||k==='applied_at') ? new Date(row[k]) : row[k]);
+        await connection.execute('INSERT INTO '+table+' ('+keys.map(k=>'\x60'+k+'\x60').join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')',values);
+      }
+      const [rows]=await connection.query('SELECT COUNT(*) AS n FROM '+table);
+      assert.equal(Number(rows[0].n),snapshot.data.data[table].length);
+    }
+    const [rows]=await connection.execute('SELECT amount,status FROM transactions WHERE id=?',[tx.data.id]);
+    assert.equal(rows[0].amount,'12.34');
+    assert.equal(rows[0].status,'cancelled');
+  } finally {
+    if(connection) await connection.end();
+    await restored.cleanup();
+  }
   const newPassword=randomBytes(24).toString('hex');
   const changed=await request('/api/auth/password','POST',{current:editorPassword,next:newPassword},editor.cookie);
   assert.equal(changed.status,200);

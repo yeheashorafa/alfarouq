@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {randomBytes} from 'node:crypto';
+import AxeBuilder from '@axe-core/playwright';
 test('admin and editor workflows on isolated data',async({page})=>{
  test.setTimeout(180000);
  const password=process.env.QA_ADMIN_PASSWORD!;
@@ -42,6 +43,13 @@ test('admin and editor workflows on isolated data',async({page})=>{
  await row.getByPlaceholder('سبب الإلغاء').fill('QA cancellation');
  await row.getByRole('button',{name:'تأكيد'}).click();
  await expect(row.getByText(/ملغاة/)).toBeVisible();
+ await page.setViewportSize({width:1366,height:900});
+ for(const route of ['/admin','/admin/transactions','/admin/settings']){
+  await page.goto(route);
+  await expect(page.getByRole('heading',{level:2}).first()).toBeVisible();
+  const report=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(report.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>n.target)})),route).toEqual([]);
+ }
  for(const width of [320,375,430,768,1024,1366,1920]){
   await page.setViewportSize({width,height:900});
   for(const route of ['/admin','/admin/transactions','/admin/settings']){

@@ -6,6 +6,7 @@ import type { Payer, Tx } from '@/lib/types';
 
 export default function Transactions() {
   const pending = useRef(false);
+  const request = useRef<{ payload: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [list, setList] = useState<Tx[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -29,7 +30,11 @@ export default function Transactions() {
     if (pending.current || !loaded || !f.payer_id) return;
     pending.current = true; setBusy(true);
     try {
-      await api('/api/admin/transactions', { body: { ...f, type, amount: Number(f.amount), payer_id: Number(f.payer_id) } });
+      const body = { ...f, type, amount: Number(f.amount), payer_id: Number(f.payer_id) };
+      const payload = JSON.stringify(body);
+      if (!request.current || request.current.payload !== payload) request.current = { payload, id: crypto.randomUUID() };
+      await api('/api/admin/transactions', { body: { ...body, request_id: request.current.id } });
+      request.current = null;
       setF({ ...f, amount: '', note: '' }); flash(true, 'تم الحفظ، وتحدثت صفحة الأعضاء'); await load();
     } catch (x) { flash(false, (x as Error).message); } finally { pending.current = false; setBusy(false); }
   };

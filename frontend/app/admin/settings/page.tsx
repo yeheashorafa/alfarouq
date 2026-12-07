@@ -33,7 +33,7 @@ export default function SettingsPage() {
       <section className="card">
         <h3>رابط صفحة الأعضاء</h3>
         <p className="muted">أرسل هذا الرابط لمجموعة المجلس وثبّته. هو للعرض فقط ولا يظهر في محركات البحث.</p>
-        <div className="copy"><input className="input" dir="ltr" readOnly value={link} />
+        <div className="copy"><input className="input" dir="ltr" aria-label="رابط صفحة الأعضاء" readOnly value={link} />
           <button className="btn gold" onClick={() => navigator.clipboard.writeText(link).then(() => flash(true, 'تم نسخ الرابط'))}><Copy size={17} />نسخ</button></div>
         {isAdmin && (confirm ? (
           <div className="inl" style={{ marginTop: 10 }}>
