@@ -92,6 +92,21 @@ function init() {
         for (const [key, value] of defaults) {
           await q.run('INSERT IGNORE INTO settings(`key`,value) VALUES(?,?)', [key, value]);
         }
+        // Add only missing defaults; preserve existing IDs, duties and financial references.
+        if (!(await q.get('SELECT version FROM schema_migrations WHERE version=?', [2]))) {
+          const payers = [
+            ['أبو كريم الشرفا', 'مسؤول دفع'],
+            ['أبو أدم الحلاق', 'مياه خارجي'],
+            ['أبو العز شحادة', 'مياه داخلي'],
+            ['أبو مصعب صبح', 'خدمات']
+          ];
+          for (const [name, duty] of payers) {
+            if (!(await q.get('SELECT id FROM payers WHERE name=? LIMIT 1', [name]))) {
+              await q.run('INSERT INTO payers(name,duty) VALUES(?,?)', [name,duty]);
+            }
+          }
+          await q.run('INSERT INTO schema_migrations(version) VALUES(?)', [2]);
+        }
         if (!(await q.get('SELECT id FROM users LIMIT 1'))) {
           const username = required('ADMIN_USERNAME');
           const name = required('ADMIN_NAME').trim();
@@ -115,8 +130,8 @@ async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
   const tables = ['schema_migrations','users','payers','transactions','audit_log','settings'];
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [1]))) {
-    throw new Error('Initial migration missing');
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [2]))) {
+    throw new Error('Required payer migration missing');
   }
   if (!(await get("SELECT id FROM users WHERE role='admin' AND active=1 LIMIT 1"))) {
     throw new Error('Active administrator missing');
