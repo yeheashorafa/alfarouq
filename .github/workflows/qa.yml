@@ -31,6 +31,11 @@ jobs:
       TEST_DB_PASSWORD: qa-local-only
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan Git history for secrets
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --redact --no-banner --log-opts='--all'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
