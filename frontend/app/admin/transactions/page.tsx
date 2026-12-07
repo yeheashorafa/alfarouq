@@ -53,8 +53,8 @@ export default function Transactions() {
         <div className="fgrid">
           <label>المبلغ (₪)<input className="input" type="number" inputMode="decimal" min="0.01" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required /></label>
           <label>التاريخ<input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required /></label>
-          <label>مسؤول الدفع<select className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })} required disabled={!loaded || !payers.length}><option value="">اختر مسؤول الدفع</option>{payers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>البند<select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+          <label htmlFor="transaction-payer">مسؤول الدفع<select id="transaction-payer" aria-label="مسؤول الدفع" className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })} required disabled={!loaded || !payers.length}><option value="">اختر مسؤول الدفع</option>{payers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          <label htmlFor="transaction-category">البند<select id="transaction-category" aria-label="البند" className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
           <label className="wide">ملاحظة (تظهر للأعضاء)<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
         </div>
         {loaded && !payers.length && <p role="alert" className="alert err">لا يوجد مسؤولو دفع. أضف مسؤولًا من الإعدادات.</p>}
