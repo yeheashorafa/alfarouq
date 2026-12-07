@@ -1,14 +1,11 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const dir = mkdtempSync(join(tmpdir(), 'alfarouq-test-'));
+const { createTestDatabase } = require('./mysql-test-env.cjs');
+let isolated;
 const password = randomBytes(24).toString('hex');
-process.env.DATA_DIR = dir;
 process.env.JWT_SECRET = randomBytes(32).toString('hex');
 process.env.ADMIN_USERNAME = 'test_admin';
 process.env.ADMIN_NAME = 'Test Admin';
@@ -17,16 +14,18 @@ process.env.COOKIE_SECURE = 'false';
 process.env.APP_ORIGINS = 'http://localhost:3000';
 let server, base, db;
 before(async () => {
+  isolated = await createTestDatabase();
+  Object.assign(process.env, isolated.env);
   const app = require('../src/server');
   db = require('../src/db');
+  await db.init();
   server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   base = 'http://127.0.0.1:' + server.address().port;
 });
 after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
-  db?.close();
-  rmSync(dir, { recursive: true, force: true });
+  try { if (db) await db.close(); } finally { if (isolated) await isolated.cleanup(); }
 });
 async function request(path, method = 'GET', body, cookie, origin) {
   const headers = {};
@@ -52,6 +51,11 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/admin/backup','GET',undefined,editor.cookie)).status,403);
   assert.equal((await request('/api/admin/payers','POST',{name:'Test',duty:'Test'},editor.cookie)).status,403);
   assert.equal((await request('/api/admin/settings','PUT',{building:'Test',opening:0},editor.cookie)).status,403);
+  assert.equal((await request('/api/health')).data.database,'mysql');
+  const initial = await request('/api/admin/summary','GET',undefined,admin.cookie);
+  assert.equal(initial.data.balance,0);
+  assert.equal(initial.data.count,0);
+  assert.equal((await request('/api/admin/payers','POST',{name:'QA Payer',duty:'QA Service'},admin.cookie)).status,201);
   const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
   const body={type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
   assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
@@ -59,10 +63,24 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   const tx=await request('/api/admin/transactions','POST',body,editor.cookie);
   assert.equal(tx.status,201);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
+  assert.equal((await db.get('SELECT amount FROM transactions WHERE id=?',[tx.data.id])).amount,'12.34');
+  const exp=await request('/api/admin/transactions','POST',{...body,type:'expense',amount:2.11},editor.cookie);
+  assert.equal(exp.status,201);
+  assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,10.23);
+  assert.equal((await request('/api/admin/transactions/'+exp.data.id+'/cancel','POST',{reason:'QA expense cancellation'},editor.cookie)).status,200);
   assert.equal((await request('/api/admin/transactions/'+tx.data.id+'/cancel','POST',{reason:'Test cancellation'},editor.cookie)).status,200);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,0);
   const jwt=require('jsonwebtoken');
-  const expired=jwt.sign({uid:admin.data.user.id},process.env.JWT_SECRET,{expiresIn:-1});
+  const expired=jwt.sign({uid:admin.data.user.id,sv:0},process.env.JWT_SECRET,{expiresIn:-1,issuer:'alfarouq-mysql-v1'});
   assert.equal((await request('/api/auth/me','GET',undefined,'token='+expired)).status,401);
-  assert.equal((await request('/api/auth/logout','POST',{},editor.cookie)).status,200);
+  const snapshot=await request('/api/admin/backup','GET',undefined,admin.cookie);
+  assert.equal(snapshot.status,200);
+  assert.equal(snapshot.data.format,'alfarouq-mysql-json-v1');
+  assert.equal(snapshot.data.data.transactions.length,2);
+  const newPassword=randomBytes(24).toString('hex');
+  const changed=await request('/api/auth/password','POST',{current:editorPassword,next:newPassword},editor.cookie);
+  assert.equal(changed.status,200);
+  assert.equal((await request('/api/auth/me','GET',undefined,editor.cookie)).status,401);
+  assert.equal((await request('/api/auth/me','GET',undefined,changed.cookie)).status,200);
+  assert.equal((await request('/api/auth/logout','POST',{},changed.cookie)).status,200);
 });

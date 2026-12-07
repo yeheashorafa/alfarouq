@@ -7,18 +7,20 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node src/server.js",
-    "create-admin": "node scripts/create-admin.js",
-    "backup": "node scripts/backup.js",
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "create-admin": "node --env-file-if-exists=.env scripts/create-admin.js",
+    "backup": "node --env-file-if-exists=.env scripts/backup.js",
     "test": "node --test test/*.test.*",
     "test:unit": "node --test test/unit.test.cjs",
     "test:integration": "node --test test/integration.test.mjs",
-    "test:coverage": "node --experimental-test-coverage --test test/*.test.*"
+    "test:coverage": "node --experimental-test-coverage --test test/*.test.*",
+    "migrate": "node --env-file-if-exists=.env scripts/migrate.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "express": "^4.22.3",
-    "jsonwebtoken": "^9.0.3"
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.26.1"
   }
 }

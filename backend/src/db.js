@@ -1,72 +1,125 @@
-const { DatabaseSync } = require('node:sqlite'); // مدمجة في Node 22 — لا تحتاج تثبيت
+const mysql = require('mysql2/promise');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
-const path = require('path');
-const fs = require('fs');
-const crypto = require('crypto');
+const { validPassword } = require('./validation');
 
-const dir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
-fs.mkdirSync(dir, { recursive: true });
-const db = new DatabaseSync(path.join(dir, 'alfarouq.db'));
-db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+function required(key) {
+  const value = process.env[key];
+  if (typeof value !== 'string' || !value.length) throw new Error(key + ' is required');
+  return value;
+}
+function integer(key, fallback, min, max) {
+  const n = Number(process.env[key] || fallback);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(key + ' is invalid');
+  return n;
+}
+const database = required('DB_NAME');
+const pool = mysql.createPool({
+  host: required('DB_HOST'),
+  port: integer('DB_PORT', 3306, 1, 65535),
+  user: required('DB_USER'),
+  password: required('DB_PASSWORD'),
+  database,
+  charset: 'utf8mb4',
+  timezone: 'Z',
+  dateStrings: ['DATE'],
+  waitForConnections: true,
+  connectionLimit: integer('DB_CONNECTION_LIMIT', 5, 1, 20),
+  queueLimit: 50,
+  connectTimeout: 10000,
+  multipleStatements: false,
+  // RSA key retrieval is restricted to disposable loopback test databases.
+  ...(process.env.NODE_ENV === 'test' && process.env.DB_LOCAL_TEST_AUTH === 'true' &&
+    ['127.0.0.1','localhost','::1'].includes(process.env.DB_HOST) &&
+    /^alfarouq_test_[a-f0-9]{20}$/.test(database) ? { allowPublicKeyRetrieval: true } : {}),
+  ...(process.env.DB_SSL === 'true' ? {
+    ssl: { rejectUnauthorized: true, ...(process.env.DB_SSL_CA ? { ca: process.env.DB_SSL_CA } : {}) }
+  } : {})
+});
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS users(
-  id INTEGER PRIMARY KEY,
-  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  name TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'editor' CHECK(role IN ('admin','editor')),
-  active INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-);
-CREATE TABLE IF NOT EXISTS payers(
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  duty TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS transactions(
-  id INTEGER PRIMARY KEY,
-  type TEXT NOT NULL CHECK(type IN ('income','expense')),
-  amount REAL NOT NULL CHECK(amount > 0),
-  date TEXT NOT NULL,
-  payer_id INTEGER NOT NULL REFERENCES payers(id),
-  category TEXT NOT NULL,
-  note TEXT,
-  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','cancelled')),
-  cancel_reason TEXT,
-  created_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-);
-CREATE TABLE IF NOT EXISTS audit_log(
-  id INTEGER PRIMARY KEY,
-  user_id INTEGER,
-  action TEXT NOT NULL,
-  details TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-);
-CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
-CREATE INDEX IF NOT EXISTS idx_tx_payer ON transactions(payer_id);
-CREATE INDEX IF NOT EXISTS idx_tx_status_date ON transactions(status,date);
-`);
-
-const seed = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)');
-seed.run('share_token', crypto.randomBytes(18).toString('base64url'));
-seed.run('building', 'عمارة الفاروق');
-seed.run('officer', '');
-seed.run('opening_balance', '0');
-
-if (!db.prepare('SELECT 1 FROM payers LIMIT 1').get()) {
-  const ins = db.prepare('INSERT INTO payers(name,duty) VALUES(?,?)');
-  ins.run('أبو أدم الحلاق', 'مياه خارجي');
-  ins.run('أبو العز شحادة', 'مياه داخلي');
-  ins.run('أبو مصعب صبح', 'خدمات');
+function executor(connection) {
+  return {
+    async all(sql, params = []) { const [rows] = await connection.execute(sql, params); return rows; },
+    async get(sql, params = []) { const [rows] = await connection.execute(sql, params); return rows[0]; },
+    async run(sql, params = []) { const [result] = await connection.execute(sql, params); return result; }
+  };
+}
+async function withConnection(fn) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.query("SET time_zone = '+00:00'");
+    return await fn(connection, executor(connection));
+  } finally { connection.release(); }
+}
+const all = (sql, params) => withConnection((_, q) => q.all(sql, params));
+const get = (sql, params) => withConnection((_, q) => q.get(sql, params));
+const run = (sql, params) => withConnection((_, q) => q.run(sql, params));
+async function transaction(fn) {
+  return withConnection(async (connection, q) => {
+    await connection.beginTransaction();
+    try { const result = await fn(q); await connection.commit(); return result; }
+    catch (error) {
+      try { await connection.rollback(); } catch { connection.destroy(); }
+      throw error;
+    }
+  });
 }
 
-// إنشاء أول مدير من متغيرات البيئة (الاستضافة المُدارة بدون SSH)
-const { ADMIN_USERNAME: au, ADMIN_NAME: an, ADMIN_PASSWORD: ap } = process.env;
-if (au && an && ap && ap.length >= 8 && !db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
-  db.prepare("INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,'admin')").run(au, an, bcrypt.hashSync(ap, 10));
+let initialization;
+function init() {
+  if (initialization) return initialization;
+  initialization = withConnection(async (connection, q) => {
+    // Serialize schema creation and initial account across concurrent application starts.
+    const lock = 'alfarouq:' + crypto.createHash('sha256').update(database).digest('hex').slice(0, 48);
+    const acquired = await q.get('SELECT GET_LOCK(?, 30) AS acquired', [lock]);
+    if (Number(acquired?.acquired) !== 1) throw new Error('Database migration lock unavailable');
+    try {
+      const migration = fs.readFileSync(path.join(__dirname, '..', 'migrations', '001-initial.sql'), 'utf8');
+      for (const statement of migration.split(';').map(x => x.trim()).filter(Boolean)) {
+        await connection.query(statement);
+      }
+      await q.run('INSERT IGNORE INTO schema_migrations(version) VALUES(?)', [1]);
+      await connection.beginTransaction();
+      try {
+        const defaults = [
+          ['share_token', crypto.randomBytes(18).toString('base64url')],
+          ['building', 'عمارة الفاروق'],
+          ['officer', ''],
+          ['opening_balance', '0']
+        ];
+        for (const [key, value] of defaults) {
+          await q.run('INSERT IGNORE INTO settings(`key`,value) VALUES(?,?)', [key, value]);
+        }
+        if (!(await q.get('SELECT id FROM users LIMIT 1'))) {
+          const username = required('ADMIN_USERNAME');
+          const name = required('ADMIN_NAME').trim();
+          const password = required('ADMIN_PASSWORD');
+          if (!/^[a-z0-9_.-]{3,30}$/i.test(username) || !name || name.length > 60 || !validPassword(password)) {
+            throw new Error('Invalid initial administrator configuration');
+          }
+          const hash = await bcrypt.hash(password, 12);
+          await q.run("INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,'admin')", [username, name, hash]);
+        }
+        await connection.commit();
+      } catch (err) {
+        await connection.rollback();
+        throw err;
+      }
+    } finally { await q.get('SELECT RELEASE_LOCK(?)', [lock]); }
+  }).catch(error => { initialization = undefined; throw error; });
+  return initialization;
 }
-
-module.exports = db;
+async function health() { await get('SELECT 1 AS ok'); }
+async function snapshot() {
+  return transaction(async q => {
+    const data = {};
+    for (const table of ['schema_migrations','users','payers','transactions','audit_log','settings']) {
+      // Table names are fixed internal constants, never request input.
+      data[table] = await q.all('SELECT * FROM ' + table);
+    }
+    return { format: 'alfarouq-mysql-json-v1', exportedAt: new Date().toISOString(), data };
+  });
+}
+module.exports = { init, all, get, run, transaction, health, snapshot, close: () => pool.end() };

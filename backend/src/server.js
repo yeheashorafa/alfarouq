@@ -3,18 +3,12 @@ const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const db = require('./db');
 const { validDate, validPassword, validId, validAmount } = require('./validation');
 
 const SECRET = process.env.JWT_SECRET;
-if (!SECRET || SECRET.length < 24) {
-  console.error('JWT_SECRET مطلوب (24 حرفًا على الأقل) في ملف .env');
-  process.exit(1);
-}
-
+if (!SECRET || SECRET.length < 24) throw new Error('JWT_SECRET must have at least 24 characters');
+const ISSUER = 'alfarouq-mysql-v1';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -23,265 +17,304 @@ app.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const origin = req.get('origin');
     const allowed = (process.env.APP_ORIGINS || 'https://alfarouq.dnine9.com').split(',').map(x => x.trim());
-    if (origin && !allowed.includes(origin)) return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
-    if (req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
-    if (req.is('application/x-www-form-urlencoded') || req.is('multipart/form-data') || req.is('text/plain')) return res.status(415).json({ error: 'نوع البيانات غير مدعوم' });
+    if ((origin && !allowed.includes(origin)) || req.get('sec-fetch-site') === 'cross-site') {
+      return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
+    }
+    if (req.is('application/x-www-form-urlencoded') || req.is('multipart/form-data') || req.is('text/plain')) {
+      return res.status(415).json({ error: 'نوع البيانات غير مدعوم' });
+    }
   }
   next();
 });
 app.use(express.json({ limit: '50kb' }));
 app.use(cookieParser());
 
-const getS = (k) => db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value;
-const setS = (k, v) =>
-  db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
-const log = (uid, action, details) =>
-  db.prepare('INSERT INTO audit_log(user_id,action,details) VALUES(?,?,?)').run(uid, action, details);
-const atomic = (fn) => {
-  db.exec('BEGIN IMMEDIATE');
-  try { const result = fn(); db.exec('COMMIT'); return result; }
-  catch (err) { db.exec('ROLLBACK'); throw err; }
-};
-const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const safe = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
+const route = (router, method, url, ...handlers) => router[method](url, ...handlers.map(safe));
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
 const bad = (res, error, code = 400) => res.status(code).json({ error });
-const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role });
+const fmt = n => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const pub = u => ({ id: u.id, username: u.username, name: u.name, role: u.role });
+const getS = async (key, q = db) => (await q.get('SELECT value FROM settings WHERE `key`=?', [key]))?.value;
 
-/* ---------- المصادقة ---------- */
+const setS = (key, value, q = db) => q.run('INSERT INTO settings(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=?', [key, String(value), String(value)]);
+const log = (uid, action, details, q = db) => q.run('INSERT INTO audit_log(user_id,action,details) VALUES(?,?,?)', [uid, action, details]);
+const secureCookie = () => process.env.COOKIE_SECURE === 'true';
+function issueCookie(res, user) {
+  const token = jwt.sign({ uid: user.id, sv: user.session_version }, SECRET, {
+    algorithm: 'HS256', issuer: ISSUER, expiresIn: '7d'
+  });
+  res.cookie('token', token, { httpOnly: true, sameSite: 'lax', path: '/', secure: secureCookie(), maxAge: 7 * 864e5 });
+}
+
 const fails = new Map();
-const sweep = setInterval(() => { for (const [k, v] of fails) if (v.t <= Date.now()) fails.delete(k); }, 60_000);
+const sweep = setInterval(() => {
+  for (const [key, value] of fails) if (value.t <= Date.now()) fails.delete(key);
+}, 60_000);
 sweep.unref();
-app.post('/api/auth/login', (req, res) => {
+
+route(app, 'post', '/api/auth/login', async (req, res) => {
   const { username = '', password = '' } = req.body || {};
-  if (typeof username !== 'string' || typeof password !== 'string' || username.length > 30 || Buffer.byteLength(password) > 72) return bad(res, 'بيانات الدخول غير صحيحة', 400);
+  if (typeof username !== 'string' || typeof password !== 'string' || username.length > 30 || Buffer.byteLength(password) > 72) {
+    return bad(res, 'بيانات الدخول غير صحيحة');
+  }
   const key = req.ip + '|' + username.trim().toLowerCase();
   const f = fails.get(key);
   const locked = f && f.t > Date.now();
   if (locked && f.n >= 5) return bad(res, 'محاولات كثيرة، حاول بعد 15 دقيقة', 429);
-  const u = db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(String(username).trim());
-  if (!u || !bcrypt.compareSync(String(password), u.password_hash)) {
+  const u = await db.get('SELECT * FROM users WHERE username=? AND active=1', [username.trim()]);
+  if (!u || !await bcrypt.compare(password, u.password_hash)) {
     if (!fails.has(key) && fails.size >= 10000) return bad(res, 'محاولات كثيرة، حاول لاحقًا', 429);
     fails.set(key, { n: (locked ? f.n : 0) + 1, t: Date.now() + 15 * 60000 });
     return bad(res, 'اسم المستخدم أو كلمة المرور غير صحيحة', 401);
   }
   fails.delete(key);
-  const token = jwt.sign({ uid: u.id }, SECRET, { algorithm: 'HS256', expiresIn: '7d' });
-  res.cookie('token', token, {
-    httpOnly: true, sameSite: 'lax', path: '/',
-    secure: process.env.COOKIE_SECURE === 'true', maxAge: 7 * 864e5,
-  });
+  issueCookie(res, u);
   res.json({ user: pub(u) });
 });
 
-app.post('/api/auth/logout', (req, res) => {
-  res.clearCookie('token', { path: '/', httpOnly: true, sameSite: 'lax', secure: process.env.COOKIE_SECURE === 'true' });
+route(app, 'post', '/api/auth/logout', (req, res) => {
+  res.clearCookie('token', { path: '/', httpOnly: true, sameSite: 'lax', secure: secureCookie() });
   res.json({ ok: true });
 });
 
-function auth(req, res, next) {
-  try {
-    const { uid } = jwt.verify(req.cookies.token || '', SECRET, { algorithms: ['HS256'] });
-    const u = db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(uid);
-    if (!u) throw new Error('no user');
-    req.user = u;
-    next();
-  } catch {
-    bad(res, 'يلزم تسجيل الدخول', 401);
-  }
+async function auth(req, res, next) {
+  let claims;
+  try { claims = jwt.verify(req.cookies.token || '', SECRET, { algorithms: ['HS256'], issuer: ISSUER }); }
+  catch { return bad(res, 'يلزم تسجيل الدخول', 401); }
+  if (!validId(claims.uid) || !Number.isSafeInteger(claims.sv)) return bad(res, 'يلزم تسجيل الدخول', 401);
+  const u = await db.get('SELECT * FROM users WHERE id=? AND active=1', [claims.uid]);
+  if (!u || u.session_version !== claims.sv) return bad(res, 'يلزم تسجيل الدخول', 401);
+  req.user = u;
+  next();
 }
-const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : bad(res, 'هذه الصلاحية للمدير فقط', 403));
+const adminOnly = (req, res, next) => req.user.role === 'admin' ? next() : bad(res, 'هذه الصلاحية للمدير فقط', 403);
 
-app.get('/api/auth/me', auth, (req, res) => res.json({ user: pub(req.user) }));
-
-app.post('/api/auth/password', auth, (req, res) => {
+route(app, 'get', '/api/auth/me', auth, (req, res) => res.json({ user: pub(req.user) }));
+route(app, 'post', '/api/auth/password', auth, async (req, res) => {
   const { current = '', next = '' } = req.body || {};
-  if (typeof current !== 'string' || Buffer.byteLength(current) > 72 || !bcrypt.compareSync(current, req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');
-  if (!validPassword(next)) return bad(res, 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف');
-  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(next), 10), req.user.id);
+  if (typeof current !== 'string' || Buffer.byteLength(current) > 72 || !await bcrypt.compare(current, req.user.password_hash)) {
+    return bad(res, 'كلمة المرور الحالية غير صحيحة');
+  }
+  if (!validPassword(next)) return bad(res, 'كلمة المرور الجديدة غير صالحة');
+  const hash = await bcrypt.hash(next, 12);
+  const result = await db.run('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=? AND password_hash=? AND session_version=? AND active=1',
+    [hash, req.user.id, req.user.password_hash, req.user.session_version]);
+  if (result.affectedRows !== 1) return bad(res, 'تغيرت الجلسة، سجل الدخول مجددًا', 409);
+  issueCookie(res, { ...req.user, session_version: req.user.session_version + 1 });
   res.json({ ok: true });
 });
 
-/* ---------- الملخص المالي ---------- */
-function summary() {
-  const opening = Number(getS('opening_balance') || 0);
-  const all = db.prepare(`
-    SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name
-    FROM transactions t JOIN payers p ON p.id=t.payer_id
-    ORDER BY t.date DESC, t.id DESC`).all();
-  const act = all.filter((t) => t.status === 'active');
-  const sum = (a, ty) => a.filter((t) => t.type === ty).reduce((s, t) => s + t.amount, 0);
-  const income = sum(act, 'income');
-  const expense = sum(act, 'expense');
+const number = value => Number(value ?? 0);
+const minor = value => Math.round(number(value) * 100);
+const money = cents => cents / 100;
+const transactionSelect = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name FROM transactions t JOIN payers p ON p.id=t.payer_id';
+const amounts = rows => rows.map(row => ({ ...row, amount: number(row.amount) }));
 
-  const months = Object.create(null);
-  act.forEach((t) => { (months[t.date.slice(0, 7)] ??= { income: 0, expense: 0 })[t.type] += t.amount; });
-  let run = opening;
-  const monthly = Object.keys(months).sort().map((m) => {
-    run += months[m].income - months[m].expense;
-    return { month: m, income: months[m].income, expense: months[m].expense, balance: run };
+async function summary(q) {
+  const opening = minor(await getS('opening_balance', q));
+  const totals = await q.all("SELECT type,SUM(amount) AS total,COUNT(*) AS count FROM transactions WHERE status='active' GROUP BY type");
+  const income = minor(totals.find(row => row.type === 'income')?.total);
+  const expense = minor(totals.find(row => row.type === 'expense')?.total);
+  const count = totals.reduce((sum, row) => sum + Number(row.count), 0);
+  const months = await q.all("SELECT DATE_FORMAT(date,'%Y-%m') AS month, SUM(CASE WHEN type='income' THEN amount ELSE 0 END) AS income, SUM(CASE WHEN type='expense' THEN amount ELSE 0 END) AS expense FROM transactions WHERE status='active' GROUP BY DATE_FORMAT(date,'%Y-%m') ORDER BY month");
+  let balance = opening;
+  const monthly = months.map(row => {
+    balance += minor(row.income) - minor(row.expense);
+    return { month: row.month, income: number(row.income), expense: number(row.expense), balance: money(balance) };
   });
-
-  const cat = Object.create(null);
-  act.filter((t) => t.type === 'expense').forEach((t) => { cat[t.category] = (cat[t.category] || 0) + t.amount; });
-  const categories = Object.entries(cat).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
-
-  const payers = db.prepare('SELECT id,name,duty FROM payers ORDER BY id').all().map((p) => ({
-    ...p,
-    received: sum(act.filter((t) => t.payer_id === p.id), 'income'),
-    spent: sum(act.filter((t) => t.payer_id === p.id), 'expense'),
-  }));
-
-  const audit = db.prepare(`
-    SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at
-    FROM audit_log a LEFT JOIN users u ON u.id=a.user_id
-    ORDER BY a.id DESC LIMIT 15`).all();
-
+  const categories = (await q.all("SELECT category AS name,SUM(amount) AS value FROM transactions WHERE status='active' AND type='expense' GROUP BY category ORDER BY value DESC"))
+    .map(row => ({ ...row, value: number(row.value) }));
+  const payers = (await q.all("SELECT p.id,p.name,p.duty,COALESCE(SUM(CASE WHEN t.type='income' THEN t.amount ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN t.type='expense' THEN t.amount ELSE 0 END),0) AS spent FROM payers p LEFT JOIN transactions t ON t.payer_id=p.id AND t.status='active' GROUP BY p.id,p.name,p.duty ORDER BY p.id"))
+    .map(row => ({ ...row, received: number(row.received), spent: number(row.spent) }));
+  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 15');
+  const recent = amounts(await q.all(transactionSelect + ' ORDER BY t.date DESC,t.id DESC LIMIT 40'));
   return {
-    building: getS('building'), officer: getS('officer'), updatedAt: audit[0]?.at || null,
-    opening, income, expense, balance: opening + income - expense, count: act.length,
-    monthly, categories, payers, recent: all.slice(0, 40), audit,
+    building: await getS('building', q), officer: await getS('officer', q), updatedAt: audit[0]?.at || null,
+    opening: money(opening), income: money(income), expense: money(expense), balance: money(opening + income - expense), count,
+    monthly, categories, payers, recent, audit
   };
 }
-
-app.get('/api/public/:token', (req, res) => {
-  res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-  if (req.params.token !== getS('share_token')) return bad(res, 'الرابط غير صالح', 404);
-  res.json(summary());
+route(app, 'get', '/api/public/:token', async (req, res) => {
+  res.set('X-Robots-Tag', 'noindex');
+  const data = await db.transaction(async q => {
+    if (req.params.token !== await getS('share_token', q)) throw new HttpError(404, 'الرابط غير صالح');
+    return summary(q);
+  });
+  res.json(data);
 });
 
-/* ---------- لوحة الإدارة ---------- */
 const admin = express.Router();
-admin.use(auth);
+admin.use(safe(auth));
 
-admin.get('/summary', (req, res) => res.json({ ...summary(), token: getS('share_token') }));
-
-admin.get('/payers', (req, res) => res.json({ payers: db.prepare('SELECT id,name,duty FROM payers ORDER BY id').all() }));
-admin.post('/payers', adminOnly, (req, res) => {
-  const name = String(req.body?.name || '').trim().slice(0, 60);
-  const duty = String(req.body?.duty || '').trim().slice(0, 60);
-  if (!name || !duty) return bad(res, 'اكتب الاسم والمهمة');
-  db.prepare('INSERT INTO payers(name,duty) VALUES(?,?)').run(name, duty);
-  log(req.user.id, 'payer', `أُضيف مسؤول دفع: ${name} (${duty})`);
-  res.status(201).json({ ok: true });
+route(admin, 'get', '/summary', async (req, res) => {
+  res.json(await db.transaction(async q => ({ ...await summary(q), token: await getS('share_token', q) })));
 });
-
-admin.get('/transactions', (req, res) => {
-  const list = db.prepare(`
-    SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,
-           p.name AS payer_name,u.name AS created_by_name
-    FROM transactions t JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by
-    ORDER BY t.date DESC, t.id DESC LIMIT 500`).all();
-  res.json({ list });
+route(admin, 'get', '/payers', async (req, res) => res.json({ payers: await db.all('SELECT id,name,duty FROM payers ORDER BY id') }));
+route(admin, 'post', '/payers', adminOnly, async (req, res) => {
+  const { name, duty } = req.body || {};
+  if (typeof name !== 'string' || typeof duty !== 'string' || !name.trim() || !duty.trim() || name.trim().length > 60 || duty.trim().length > 60) {
+    return bad(res, 'اكتب الاسم والمهمة (حتى 60 حرفًا)');
+  }
+  const result = await db.transaction(async q => {
+    const result = await q.run('INSERT INTO payers(name,duty) VALUES(?,?)', [name.trim(), duty.trim()]);
+    await log(req.user.id, 'payer', 'أُضيف مسؤول دفع: ' + name.trim() + ' (' + duty.trim() + ')', q);
+    return result;
+  });
+  res.status(201).json({ ok: true, id: result.insertId });
 });
-
-admin.post('/transactions', (req, res) => {
+route(admin, 'get', '/transactions', async (req, res) => {
+  const list = await db.all('SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name FROM transactions t JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by ORDER BY t.date DESC,t.id DESC LIMIT 500');
+  res.json({ list: amounts(list) });
+});
+route(admin, 'post', '/transactions', async (req, res) => {
   const b = req.body || {};
   if (!validAmount(b.amount)) return bad(res, 'المبلغ غير صحيح');
   const amount = Math.round(Number(b.amount) * 100) / 100;
-  if (!['income', 'expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
+  if (!['income','expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
   if (!validDate(b.date)) return bad(res, 'التاريخ غير صحيح');
   if (!validId(b.payer_id)) return bad(res, 'اختر مسؤول الدفع');
-  const payer = db.prepare('SELECT * FROM payers WHERE id=?').get(Number(b.payer_id));
-  if (!payer) return bad(res, 'اختر مسؤول الدفع');
-  const category = String(b.category || '').trim().slice(0, 40);
-  if (!category) return bad(res, 'اختر البند');
-  const note = String(b.note || '').trim().slice(0, 200) || null;
-  const r = atomic(() => {
-  const result = db.prepare(
-    'INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)'
-  ).run(b.type, amount, b.date, payer.id, category, note, req.user.id);
-  log(req.user.id, 'add', `أُضيف ${b.type === 'income' ? 'مدخول' : 'مصروف'} ${fmt(amount)} ₪ — ${note || category} — ${payer.name}`);
-  return result;
+  if (typeof b.category !== 'string' || !b.category.trim() || b.category.trim().length > 40) return bad(res, 'اختر البند');
+  if (b.note != null && (typeof b.note !== 'string' || b.note.trim().length > 200)) return bad(res, 'الملاحظة غير صالحة');
+  const category = b.category.trim();
+  const note = b.note?.trim() || null;
+  const result = await db.transaction(async q => {
+    const payer = await q.get('SELECT id,name FROM payers WHERE id=?', [Number(b.payer_id)]);
+    if (!payer) throw new HttpError(400, 'اختر مسؤول الدفع');
+    const result = await q.run('INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)',
+      [b.type, amount.toFixed(2), b.date, payer.id, category, note, req.user.id]);
+    await log(req.user.id, 'add', 'أُضيف ' + (b.type === 'income' ? 'مدخول' : 'مصروف') + ' ' + fmt(amount) + ' ₪ — ' + (note || category) + ' — ' + payer.name, q);
+    return result;
   });
-  res.status(201).json({ id: Number(r.lastInsertRowid) });
+  res.status(201).json({ id: result.insertId });
 });
-
-admin.post('/transactions/:id/cancel', (req, res) => {
+route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
-  const t = db.prepare('SELECT * FROM transactions WHERE id=?').get(Number(req.params.id));
-  if (!t) return bad(res, 'الحركة غير موجودة', 404);
-  if (t.status === 'cancelled') return bad(res, 'الحركة ملغاة مسبقًا');
-  const reason = String(req.body?.reason || '').trim().slice(0, 200);
-  if (reason.length < 3) return bad(res, 'اكتب سبب الإلغاء');
-  atomic(() => {
-  db.prepare("UPDATE transactions SET status='cancelled', cancel_reason=? WHERE id=?").run(reason, t.id);
-  log(req.user.id, 'cancel', `أُلغيت حركة ${fmt(t.amount)} ₪ (${t.note || t.category}) — السبب: ${reason}`);
+  const reason = req.body?.reason;
+  if (typeof reason !== 'string' || reason.trim().length < 3 || reason.trim().length > 200) return bad(res, 'اكتب سبب الإلغاء');
+  await db.transaction(async q => {
+    const t = await q.get('SELECT * FROM transactions WHERE id=? FOR UPDATE', [Number(req.params.id)]);
+    if (!t) throw new HttpError(404, 'الحركة غير موجودة');
+    if (t.status === 'cancelled') throw new HttpError(400, 'الحركة ملغاة مسبقًا');
+    await q.run("UPDATE transactions SET status='cancelled',cancel_reason=? WHERE id=?", [reason.trim(), t.id]);
+    await log(req.user.id, 'cancel', 'أُلغيت حركة ' + fmt(t.amount) + ' ₪ (' + (t.note || t.category) + ') — السبب: ' + reason.trim(), q);
   });
   res.json({ ok: true });
 });
-
-admin.get('/users', adminOnly, (req, res) =>
-  res.json({ users: db.prepare('SELECT id,username,name,role,active,created_at FROM users ORDER BY id').all() }));
-
-admin.post('/users', adminOnly, (req, res) => {
+route(admin, 'get', '/users', adminOnly, async (req, res) =>
+  res.json({ users: await db.all('SELECT id,username,name,role,active,created_at FROM users ORDER BY id') }));
+route(admin, 'post', '/users', adminOnly, async (req, res) => {
   const { username = '', name = '', password = '', role = 'editor' } = req.body || {};
   if (typeof username !== 'string' || !/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
-  if (typeof name !== 'string' || !name.trim() || name.length > 60) return bad(res, 'اكتب الاسم');
-  if (!validPassword(password)) return bad(res, 'كلمة المرور لا تقل عن 8 أحرف');
-  if (!['admin', 'editor'].includes(role)) return bad(res, 'صلاحية غير صحيحة');
-  if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) return bad(res, 'اسم المستخدم مستخدم مسبقًا');
-  db.prepare('INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,?)')
-    .run(username, String(name).trim(), bcrypt.hashSync(String(password), 10), role);
-  log(req.user.id, 'user', `أُضيف مستخدم جديد: ${String(name).trim()}`);
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) return bad(res, 'اكتب الاسم');
+  if (!validPassword(password)) return bad(res, 'كلمة المرور غير صالحة');
+  if (!['admin','editor'].includes(role)) return bad(res, 'صلاحية غير صحيحة');
+  const hash = await bcrypt.hash(password, 12);
+  await db.transaction(async q => {
+    if (await q.get('SELECT id FROM users WHERE username=?', [username])) throw new HttpError(409, 'اسم المستخدم مستخدم مسبقًا');
+    await q.run('INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,?)', [username, name.trim(), hash, role]);
+    await log(req.user.id, 'user', 'أُضيف مستخدم جديد: ' + name.trim(), q);
+  });
   res.status(201).json({ ok: true });
 });
-
-admin.patch('/users/:id', adminOnly, (req, res) => {
+route(admin, 'patch', '/users/:id', adminOnly, async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const id = Number(req.params.id);
-  const u = db.prepare('SELECT * FROM users WHERE id=?').get(id);
-  if (!u) return bad(res, 'المستخدم غير موجود', 404);
   const { active, password } = req.body || {};
-  if (password !== undefined && (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72)) return bad(res, 'كلمة المرور غير صالحة');
+  if (active === undefined && password === undefined) return bad(res, 'لا توجد بيانات للتحديث');
   if (active !== undefined && typeof active !== 'boolean') return bad(res, 'حالة المستخدم غير صحيحة');
-  if (typeof active === 'boolean' && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
-  atomic(() => {
-  if (typeof active === 'boolean') {
-    db.prepare('UPDATE users SET active=? WHERE id=?').run(active ? 1 : 0, id);
-    log(req.user.id, 'user', `${active ? 'فُعّل' : 'عُطّل'} حساب المستخدم: ${u.name}`);
-  }
-  if (password !== undefined) {
-    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(password), 10), id);
-    log(req.user.id, 'user', `أُعيد تعيين كلمة مرور: ${u.name}`);
-  }
+  if (password !== undefined && !validPassword(password)) return bad(res, 'كلمة المرور غير صالحة');
+  if (active === false && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
+  const hash = password === undefined ? null : await bcrypt.hash(password, 12);
+  await db.transaction(async q => {
+    const user = await q.get('SELECT id,name,active FROM users WHERE id=? FOR UPDATE', [id]);
+    if (!user) throw new HttpError(404, 'المستخدم غير موجود');
+    if (typeof active === 'boolean' && Number(active) !== user.active) {
+      await q.run('UPDATE users SET active=?,session_version=session_version+1 WHERE id=?', [Number(active), id]);
+      await log(req.user.id, 'user', (active ? 'فُعّل' : 'عُطّل') + ' حساب المستخدم: ' + user.name, q);
+    }
+    if (hash) {
+      await q.run('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', [hash, id]);
+      await log(req.user.id, 'user', 'أُعيد تعيين كلمة مرور: ' + user.name, q);
+    }
   });
   res.json({ ok: true });
 });
-
-admin.get('/settings', (req, res) =>
-  res.json({ building: getS('building'), officer: getS('officer'), opening: Number(getS('opening_balance')), token: getS('share_token') }));
-
-admin.put('/settings', adminOnly, (req, res) => {
-  const { building, officer, opening } = req.body || {};
-  const op = Number(opening);
-  if (!String(building || '').trim()) return bad(res, 'اكتب اسم العمارة');
-  if (!Number.isFinite(op)) return bad(res, 'الرصيد الافتتاحي غير صحيح');
-  atomic(() => {
-  setS('building', String(building).trim().slice(0, 60));
-  setS('officer', String(officer || '').trim().slice(0, 60));
-  setS('opening_balance', op);
-  log(req.user.id, 'settings', 'تم تحديث إعدادات اللوحة');
+route(admin, 'get', '/settings', async (req, res) => {
+  res.json(await db.transaction(async q => ({
+    building: await getS('building', q), officer: await getS('officer', q),
+    opening: number(await getS('opening_balance', q)), token: await getS('share_token', q)
+  })));
+});
+route(admin, 'put', '/settings', adminOnly, async (req, res) => {
+  const { building, officer = '', opening } = req.body || {};
+  if (typeof building !== 'string' || !building.trim() || building.trim().length > 60) return bad(res, 'اكتب اسم العمارة');
+  if (typeof officer !== 'string' || officer.trim().length > 60) return bad(res, 'اسم المسؤول غير صحيح');
+  if (typeof opening !== 'number' || !Number.isFinite(opening) || Math.abs(opening) > 1e9 || Math.abs(opening * 100 - Math.round(opening * 100)) > 1e-5) return bad(res, 'الرصيد الافتتاحي غير صحيح');
+  await db.transaction(async q => {
+    await setS('building', building.trim(), q);
+    await setS('officer', officer.trim(), q);
+    await setS('opening_balance', opening.toFixed(2), q);
+    await log(req.user.id, 'settings', 'تم تحديث إعدادات اللوحة', q);
   });
   res.json({ ok: true });
 });
-
-admin.post('/share/regenerate', adminOnly, (req, res) => {
+route(admin, 'post', '/share/regenerate', adminOnly, async (req, res) => {
   const token = crypto.randomBytes(18).toString('base64url');
-  setS('share_token', token);
-  log(req.user.id, 'share', 'تم إنشاء رابط جديد لصفحة الأعضاء');
+  await db.transaction(async q => {
+    await setS('share_token', token, q);
+    await log(req.user.id, 'share', 'تم إنشاء رابط جديد لصفحة الأعضاء', q);
+  });
   res.json({ token });
 });
-
-admin.get('/backup', adminOnly, (req, res) => {
-  const tmp = path.join(os.tmpdir(), `alfarouq-${Date.now()}.db`);
-  db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
-  res.download(tmp, `alfarouq-${new Date().toISOString().slice(0, 10)}.db`, () => fs.unlink(tmp, () => {}));
+route(admin, 'get', '/backup', adminOnly, async (req, res) => {
+  const snapshot = await db.snapshot();
+  res.attachment('alfarouq-' + new Date().toISOString().slice(0,10) + '.json').json(snapshot);
 });
-
 app.use('/api/admin', admin);
-app.get('/', (req, res) => res.type('text').send('alfarouq-api OK'));
+async function health(req, res) {
+  try {
+    await db.health();
+    res.json({ status: 'ok', database: 'mysql', connected: true });
+  } catch {
+    res.status(503).json({ status: 'unavailable', database: 'mysql', connected: false });
+  }
+}
+route(app, 'get', '/health', health);
+route(app, 'get', '/api/health', health);
+route(app, 'get', '/', async (req, res) => {
+  try { await db.health(); res.type('text').send('alfarouq-api OK'); }
+  catch { res.status(503).type('text').send('alfarouq-api database unavailable'); }
+});
 app.use('/api', (req, res) => bad(res, 'غير موجود', 404));
-app.use((err, req, res, next) => { if (res.headersSent) return next(err); if (err.type === 'entity.parse.failed') return bad(res, 'بيانات JSON غير صحيحة', 400); if (err.type === 'entity.too.large') return bad(res, 'حجم الطلب كبير', 413); console.error(err.name || 'Error'); bad(res, 'خطأ في الخادم', 500); });
-
-const port = Number(process.env.PORT || 4000);
-if (require.main === module) app.listen(port, () => console.log(`API على المنفذ ${port}`));
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err instanceof HttpError) return bad(res, err.message, err.status);
+  if (err.type === 'entity.parse.failed') return bad(res, 'بيانات JSON غير صحيحة', 400);
+  if (err.type === 'entity.too.large') return bad(res, 'حجم الطلب كبير', 413);
+  if (err.code === 'ER_DUP_ENTRY') return bad(res, 'البيانات موجودة مسبقًا', 409);
+  console.error('API error:', err.code || err.name || 'Error');
+  bad(res, 'خطأ في الخادم', 500);
+});
+if (require.main === module) {
+  db.init().then(() => {
+    const port = Number(process.env.PORT || 4000);
+    const server = app.listen(port, () => console.log('API listening on ' + port + ' (MySQL)'));
+    let closing = false;
+    const stop = () => {
+      if (closing) return;
+      closing = true;
+      server.close(() => db.close().then(() => process.exit(0), () => process.exit(1)));
+      setTimeout(() => process.exit(1), 15000).unref();
+    };
+    process.on('SIGTERM', stop);
+    process.on('SIGINT', stop);
+  }).catch(async err => {
+    console.error('Database startup failed:', err.code || err.message);
+    await db.close().catch(() => {});
+    process.exitCode = 1;
+  });
+}
 module.exports = app;
