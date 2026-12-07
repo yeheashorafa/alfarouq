@@ -9,7 +9,11 @@
   "scripts": {
     "start": "node src/server.js",
     "create-admin": "node scripts/create-admin.js",
-    "backup": "node scripts/backup.js"
+    "backup": "node scripts/backup.js",
+    "test": "node --test test/*.test.*",
+    "test:unit": "node --test test/unit.test.cjs",
+    "test:integration": "node --test test/integration.test.mjs",
+    "test:coverage": "node --experimental-test-coverage --test test/*.test.*"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
