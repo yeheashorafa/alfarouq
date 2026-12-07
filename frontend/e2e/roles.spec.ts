@@ -14,6 +14,11 @@ test('admin and editor workflows on isolated data',async({page})=>{
  await page.getByLabel('كلمة المرور (8 أحرف+)').fill(editorPassword);
  await page.getByRole('button',{name:'إضافة',exact:true}).click();
  await expect(page.getByText('QA Editor',{exact:false}).first()).toBeVisible();
+ await page.goto('/admin/settings');
+ await page.getByLabel('الاسم',{exact:true}).fill('QA Payer');
+ await page.getByLabel('المهمة',{exact:true}).fill('QA Service');
+ await page.getByRole('button',{name:'إضافة مسؤول دفع'}).click();
+ await expect(page.getByText('QA Payer',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'تسجيل الخروج'}).click();
  await expect(page).toHaveURL(/login/);
  await page.getByLabel('اسم المستخدم').fill('qa_editor');
@@ -22,6 +27,7 @@ test('admin and editor workflows on isolated data',async({page})=>{
  await expect(page.getByRole('heading',{name:/أهلًا/})).toBeVisible();
  expect((await page.request.get('/api/admin/users')).status()).toBe(403);
  await page.goto('/admin/transactions');
+ await expect(page.getByLabel('مسؤول الدفع')).toContainText('QA Payer');
  await page.getByLabel('المبلغ (₪)').fill('12.34');
  await page.getByLabel('ملاحظة (تظهر للأعضاء)').fill('QA transaction');
  await page.getByRole('button',{name:'حفظ الحركة'}).click();
