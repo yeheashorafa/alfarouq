@@ -209,6 +209,31 @@ route(admin, 'post', '/transactions', async (req, res) => {
   });
   res.status(result.replayed ? 200 : 201).json({ id: result.insertId });
 });
+route(admin, 'patch', '/transactions/:id', async (req, res) => {
+  if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
+  const b = req.body || {};
+  if (!validAmount(b.amount)) return bad(res, 'المبلغ غير صحيح');
+  if (!['income','expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
+  if (!validDate(b.date)) return bad(res, 'التاريخ غير صحيح');
+  if (!validId(b.payer_id)) return bad(res, 'اختر مسؤول الدفع');
+  if (typeof b.category !== 'string' || !b.category.trim() || b.category.trim().length > 40) return bad(res, 'اختر البند');
+  if (b.note != null && (typeof b.note !== 'string' || b.note.trim().length > 200)) return bad(res, 'الملاحظة غير صالحة');
+  const fields = { type:b.type, amount:Number(b.amount).toFixed(2), date:b.date, payer_id:Number(b.payer_id), category:b.category.trim(), note:b.note?.trim() || null };
+  const id = Number(req.params.id);
+  await db.transaction(async q => {
+    const old = await q.get('SELECT * FROM transactions WHERE id=? FOR UPDATE',[id]);
+    if (!old) throw new HttpError(404,'الحركة غير موجودة');
+    if (old.status !== 'active') throw new HttpError(409,'لا يمكن تعديل حركة ملغاة');
+    const payer = await q.get('SELECT id,name FROM payers WHERE id=?',[fields.payer_id]);
+    if (!payer) throw new HttpError(400,'اختر مسؤول الدفع');
+    const previous = Object.fromEntries(Object.keys(fields).map(k=>[k,old[k]]));
+    if (Object.keys(fields).every(k=>previous[k]===fields[k])) return;
+    await q.run('UPDATE transactions SET type=?,amount=?,date=?,payer_id=?,category=?,note=? WHERE id=?',[fields.type,fields.amount,fields.date,fields.payer_id,fields.category,fields.note,id]);
+    const describe = v => (v.type==='income'?'مدخول':'مصروف')+' '+v.amount+' ₪، '+v.date+'، مسؤول #'+v.payer_id+'، '+v.category+'، '+(v.note||'بدون ملاحظة');
+    await log(req.user.id,'edit','تعديل حركة #'+id+' — قبل: '+describe(previous)+' — بعد: '+describe(fields),q);
+  });
+  res.json({ok:true,id});
+});
 route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const reason = req.body?.reason;

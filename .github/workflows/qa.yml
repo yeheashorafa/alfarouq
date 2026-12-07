@@ -1,7 +1,7 @@
 name: QA
 on:
   push:
-    branches: [audit/security-ui-qa, feat/mysql-migration, fix/prelaunch-finance-qa, fix/final-release-gates, main]
+    branches: [audit/security-ui-qa, feat/mysql-migration, fix/prelaunch-finance-qa, fix/final-release-gates, feat/edit-transactions, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
