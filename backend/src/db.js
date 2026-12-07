@@ -30,6 +30,10 @@ const pool = mysql.createPool({
   queueLimit: 50,
   connectTimeout: 10000,
   multipleStatements: false,
+  // RSA key retrieval is restricted to disposable loopback test databases.
+  ...(process.env.NODE_ENV === 'test' && process.env.DB_LOCAL_TEST_AUTH === 'true' &&
+    ['127.0.0.1','localhost','::1'].includes(process.env.DB_HOST) &&
+    /^alfarouq_test_[a-f0-9]{20}$/.test(database) ? { allowPublicKeyRetrieval: true } : {}),
   ...(process.env.DB_SSL === 'true' ? {
     ssl: { rejectUnauthorized: true, ...(process.env.DB_SSL_CA ? { ca: process.env.DB_SSL_CA } : {}) }
   } : {})
