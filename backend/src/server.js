@@ -17,6 +17,17 @@ if (!SECRET || SECRET.length < 24) {
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('origin');
+    const allowed = (process.env.APP_ORIGINS || 'https://alfarouq.dnine9.com').split(',').map(x => x.trim());
+    if (origin && !allowed.includes(origin)) return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
+    if (req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
+    if (req.is('application/x-www-form-urlencoded') || req.is('multipart/form-data') || req.is('text/plain')) return res.status(415).json({ error: 'نوع البيانات غير مدعوم' });
+  }
+  next();
+});
 app.use(express.json({ limit: '50kb' }));
 app.use(cookieParser());
 
@@ -31,19 +42,23 @@ const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role
 
 /* ---------- المصادقة ---------- */
 const fails = new Map();
+const sweep = setInterval(() => { for (const [k, v] of fails) if (v.t <= Date.now()) fails.delete(k); }, 60_000);
+sweep.unref();
 app.post('/api/auth/login', (req, res) => {
   const { username = '', password = '' } = req.body || {};
-  const key = req.ip + '|' + String(username).toLowerCase();
+  if (typeof username !== 'string' || typeof password !== 'string' || username.length > 30 || Buffer.byteLength(password) > 72) return bad(res, 'بيانات الدخول غير صحيحة', 400);
+  const key = req.ip + '|' + username.trim().toLowerCase();
   const f = fails.get(key);
   const locked = f && f.t > Date.now();
   if (locked && f.n >= 5) return bad(res, 'محاولات كثيرة، حاول بعد 15 دقيقة', 429);
   const u = db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(String(username).trim());
   if (!u || !bcrypt.compareSync(String(password), u.password_hash)) {
+    if (!fails.has(key) && fails.size >= 10000) return bad(res, 'محاولات كثيرة، حاول لاحقًا', 429);
     fails.set(key, { n: (locked ? f.n : 0) + 1, t: Date.now() + 15 * 60000 });
     return bad(res, 'اسم المستخدم أو كلمة المرور غير صحيحة', 401);
   }
   fails.delete(key);
-  const token = jwt.sign({ uid: u.id }, SECRET, { expiresIn: '7d' });
+  const token = jwt.sign({ uid: u.id }, SECRET, { algorithm: 'HS256', expiresIn: '7d' });
   res.cookie('token', token, {
     httpOnly: true, sameSite: 'lax', path: '/',
     secure: process.env.COOKIE_SECURE === 'true', maxAge: 7 * 864e5,
@@ -52,13 +67,13 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  res.clearCookie('token', { path: '/' });
+  res.clearCookie('token', { path: '/', httpOnly: true, sameSite: 'lax', secure: process.env.COOKIE_SECURE === 'true' });
   res.json({ ok: true });
 });
 
 function auth(req, res, next) {
   try {
-    const { uid } = jwt.verify(req.cookies.token || '', SECRET);
+    const { uid } = jwt.verify(req.cookies.token || '', SECRET, { algorithms: ['HS256'] });
     const u = db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(uid);
     if (!u) throw new Error('no user');
     req.user = u;
@@ -157,7 +172,7 @@ admin.post('/transactions', (req, res) => {
   const amount = Math.round(Number(b.amount) * 100) / 100;
   if (!['income', 'expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
   if (!(amount > 0) || amount > 1e7) return bad(res, 'المبلغ غير صحيح');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || isNaN(Date.parse(b.date))) return bad(res, 'التاريخ غير صحيح');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || isNaN(Date.parse(b.date)) || new Date(b.date).toISOString().slice(0, 10) !== b.date) return bad(res, 'التاريخ غير صحيح');
   const payer = db.prepare('SELECT * FROM payers WHERE id=?').get(Number(b.payer_id));
   if (!payer) return bad(res, 'اختر مسؤول الدفع');
   const category = String(b.category || '').trim().slice(0, 40);
@@ -246,7 +261,8 @@ admin.get('/backup', adminOnly, (req, res) => {
 app.use('/api/admin', admin);
 app.get('/', (req, res) => res.type('text').send('alfarouq-api OK'));
 app.use('/api', (req, res) => bad(res, 'غير موجود', 404));
-app.use((err, req, res, next) => { console.error(err); bad(res, 'خطأ في الخادم', 500); });
+app.use((err, req, res, next) => { if (res.headersSent) return next(err); if (err.type === 'entity.parse.failed') return bad(res, 'بيانات JSON غير صحيحة', 400); if (err.type === 'entity.too.large') return bad(res, 'حجم الطلب كبير', 413); console.error(err.name || 'Error'); bad(res, 'خطأ في الخادم', 500); });
 
 const port = Number(process.env.PORT || 4000);
-app.listen(port, () => console.log(`API على المنفذ ${port}`));
+if (require.main === module) app.listen(port, () => console.log(`API على المنفذ ${port}`));
+module.exports = app;
