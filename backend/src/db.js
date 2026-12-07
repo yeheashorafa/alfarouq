@@ -112,6 +112,16 @@ function init() {
   return initialization;
 }
 async function health() { await get('SELECT 1 AS ok'); }
+async function verifySchema() {
+  const tables = ['schema_migrations','users','payers','transactions','audit_log','settings'];
+  for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [1]))) {
+    throw new Error('Initial migration missing');
+  }
+  if (!(await get("SELECT id FROM users WHERE role='admin' AND active=1 LIMIT 1"))) {
+    throw new Error('Active administrator missing');
+  }
+}
 async function snapshot() {
   return transaction(async q => {
     const data = {};
@@ -122,4 +132,4 @@ async function snapshot() {
     return { format: 'alfarouq-mysql-json-v1', exportedAt: new Date().toISOString(), data };
   });
 }
-module.exports = { init, all, get, run, transaction, health, snapshot, close: () => pool.end() };
+module.exports = { init, all, get, run, transaction, health, verifySchema, snapshot, close: () => pool.end() };

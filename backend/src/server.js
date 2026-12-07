@@ -29,6 +29,17 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '50kb' }));
 app.use(cookieParser());
 
+// Managed hosting can import the Express application instead of executing
+// this module directly. Initialize on requests in either launch mode.
+app.use(async (req, res, next) => {
+  if (['/health', '/api/health', '/'].includes(req.path)) return next();
+  try { await db.init(); next(); }
+  catch (err) {
+    console.error('Database initialization failed:', err.code || err.message);
+    res.status(503).json({ error: 'قاعدة البيانات غير جاهزة' });
+  }
+});
+
 const safe = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 const route = (router, method, url, ...handlers) => router[method](url, ...handlers.map(safe));
 class HttpError extends Error {
@@ -275,17 +286,22 @@ route(admin, 'get', '/backup', adminOnly, async (req, res) => {
 });
 app.use('/api/admin', admin);
 async function health(req, res) {
+  let connected = false;
   try {
     await db.health();
-    res.json({ status: 'ok', database: 'mysql', connected: true });
-  } catch {
-    res.status(503).json({ status: 'unavailable', database: 'mysql', connected: false });
+    connected = true;
+    await db.init();
+    await db.verifySchema();
+    res.json({ status: 'ok', database: 'mysql', connected: true, schemaReady: true });
+  } catch (err) {
+    console.error('Database readiness failed:', err.code || err.message);
+    res.status(503).json({ status: 'unavailable', database: 'mysql', connected, schemaReady: false });
   }
 }
 route(app, 'get', '/health', health);
 route(app, 'get', '/api/health', health);
 route(app, 'get', '/', async (req, res) => {
-  try { await db.health(); res.type('text').send('alfarouq-api OK'); }
+  try { await db.health(); await db.init(); await db.verifySchema(); res.type('text').send('alfarouq-api OK'); }
   catch { res.status(503).type('text').send('alfarouq-api database unavailable'); }
 });
 app.use('/api', (req, res) => bad(res, 'غير موجود', 404));
