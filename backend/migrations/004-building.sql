@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS building_departments (
- code VARCHAR(24) PRIMARY KEY,
+ code VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
  payer_id INT UNSIGNED NULL,
  FOREIGN KEY(payer_id) REFERENCES payers(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS building_families (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS building_subscriptions (
  family_id INT UNSIGNED NOT NULL,
- department VARCHAR(24) NOT NULL,
+ department VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  active TINYINT NOT NULL DEFAULT 1,
  initial_reading DECIMAL(14,3) NOT NULL DEFAULT 0,
  opening_due DECIMAL(14,2) NOT NULL DEFAULT 0,
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS building_subscriptions (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS building_periods (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
- department VARCHAR(24) NOT NULL,
+ department VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  starts DATE NOT NULL,
  ends DATE NOT NULL,
  rate DECIMAL(12,2) NOT NULL,
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS building_payments (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS building_transfers (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
- department VARCHAR(24) NOT NULL,
+ department VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  amount DECIMAL(14,2) NOT NULL,
  status ENUM('pending','accepted','rejected') NOT NULL DEFAULT 'pending',
  request_id CHAR(36) NOT NULL UNIQUE,
