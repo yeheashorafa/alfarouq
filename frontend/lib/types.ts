@@ -14,4 +14,6 @@ export type Summary = {
   audit: { id: number; action: string; details: string; author: string | null; at: string }[];
   token?: string;
 };
-export type User = { id: number; username: string; name: string; role: 'admin' | 'editor' };
+export type Department = 'water_internal' | 'water_external' | 'services';
+export type Role = 'admin' | 'editor' | 'finance' | Department;
+export type User = { id: number; username: string; name: string; role: Role };
