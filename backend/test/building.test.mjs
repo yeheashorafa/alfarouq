@@ -502,3 +502,25 @@ test('restore all V2 rows and relationships to independent MySQL and compare eve
     await destination.cleanup();
   }
 });
+
+test('transaction history cursor preserves tied dates and financial export includes all rows', async () => {
+  const before = await db.get('SELECT COUNT(*) AS n FROM transactions');
+  const records = Array.from({ length: 505 }, (_, i) => [1, '2026-12-05', 42, 'خدمات', 'صف ' + i]);
+  await db.run(
+    'INSERT INTO transactions(type,amount,date,payer_id,category,note) VALUES ' +
+      records.map(() => "('income',?,?,?,?,?)").join(','),
+    records.flat()
+  );
+  const first = await ok(finance, '/api/admin/transactions');
+  assert.equal(first.list.length, 500);
+  assert.ok(first.hasMore);
+  const last = first.list.at(-1);
+  const second = await ok(finance, '/api/admin/transactions?before_date=' + last.date + '&before_id=' + last.id);
+  const ids = new Set([...first.list, ...second.list].map((x) => x.id));
+  assert.equal(ids.size, before.n + 505);
+  assert.equal(second.hasMore, false);
+  const excel = await ok(finance, '/api/admin/transactions.xlsx');
+  const zip = new (require('adm-zip'))(excel);
+  assert.equal((zip.readAsText('xl/worksheets/sheet1.xml').match(/<row r=/g) || []).length, ids.size + 1);
+  console.log('Paged and exported', ids.size, 'transactions including tied dates');
+});

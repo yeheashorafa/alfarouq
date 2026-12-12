@@ -8,6 +8,6 @@ function validId(value) {
   return (typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 0 && Number(value) <= 4294967295;
 }
 function validAmount(value) {
-  return (typeof value === 'number' || typeof value === 'string' && /^\d+(\.\d{1,2})?$/.test(value)) && Number.isFinite(Number(value)) && Number(value) >= .01 && Number(value) <= 1e7 && Math.abs(Number(value)*100-Math.round(Number(value)*100)) < 1e-6;
+  return (typeof value === 'number' || typeof value === 'string' && /^\d+(\.\d{1,2})?$/.test(value)) && Number.isFinite(Number(value)) && Number(value) >= .01 && Number(value) <= 1e7 && Number(Number(value).toFixed(2)) === Number(value);
 }
 module.exports = {validDate,validPassword,validId,validAmount};

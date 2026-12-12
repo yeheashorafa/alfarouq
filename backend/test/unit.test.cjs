@@ -17,7 +17,7 @@ test('positive integer IDs', () => {
 });
 test('financial amount bounds and precision', () => {
   for (const v of [0.01, 12.34, '10.20', 1e7]) assert.ok(validAmount(v));
-  for (const v of [0, -1, Infinity, NaN, true, null, [], 1.234, '1e3', 1e8]) assert.ok(!validAmount(v));
+  for (const v of [0, -1, Infinity, NaN, true, null, [], 1.234, '1e3', 1.000000001, 1e8]) assert.ok(!validAmount(v));
 });
 
 const { waterAmount, validReading, validPeriod, balances, allowed, uuid } = require('../src/accounting');

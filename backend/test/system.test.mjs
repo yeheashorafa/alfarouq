@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, unlink, rmdir } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -135,6 +135,46 @@ test(
       cookie = null;
       await login();
       await verify();
+      await stop();
+      stop = null;
+      // Reconstruct the pre-upgrade JSON format written by the original 14-table release.
+      const prior = await createTestDatabase();
+      const legacy = join(dir, 'before-v5.json');
+      try {
+        const { settlementTables } = require('../src/schema');
+        const data = Object.fromEntries(
+          Object.entries(snapshot.data).filter(([key]) => !settlementTables.includes(key))
+        );
+        data.schema_migrations = data.schema_migrations.filter((r) => r.version <= 4);
+        assert.equal(Object.keys(data).length, 14);
+        await writeFile(
+          legacy,
+          JSON.stringify({ format: snapshot.format, exportedAt: snapshot.exportedAt, data }),
+          { mode: 0o600 }
+        );
+        const legacyEnv = { ...fresh, ...prior.env, JWT_SECRET: random() };
+        await run(process.execPath, ['scripts/restore.js', legacy, '--target=' + prior.env.DB_NAME], {
+          env: legacyEnv,
+        });
+        stop = await boot(legacyEnv);
+        cookie = null;
+        await login();
+        await verify();
+        const upgraded = await req('admin/backup');
+        assert.equal(Object.keys(upgraded.data).length, 18);
+        assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments);
+        assert.deepEqual(upgraded.data.transactions, snapshot.data.transactions);
+        console.log(
+          'Verified legacy 14-table JSON upgrade to 18 tables without overwriting the income or payment'
+        );
+      } finally {
+        if (stop) {
+          await stop();
+          stop = null;
+        }
+        await prior.cleanup();
+        await unlink(legacy).catch(() => {});
+      }
       console.log(
         'Cold restart + CLI JSON + separate DB restart: paid 60.50, open 10.10, handed over 45.50, available 15.00'
       );
