@@ -49,6 +49,8 @@ module.exports=function({auth,safe,HttpError,log}){
    const family=await q.get('SELECT id FROM building_families WHERE location=? AND name=? AND reference_code=?',[location,name,ref]);
    if(await q.get('SELECT family_id FROM building_subscriptions WHERE family_id=? AND department=?',[family.id,d]))fail(409,'الاشتراك موجود');
    await q.run('INSERT INTO building_subscriptions(family_id,department,initial_reading,opening_due) VALUES(?,?,?,?)',[family.id,d,b.initial_reading??0,b.opening_due??0]);
+   const p=await q.get("SELECT * FROM building_periods WHERE department=? AND status='open'",[d]);
+   if(p)await q.run('INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,amount) VALUES(?,?,?,?,?)',[p.id,family.id,name,d==='services'?null:(b.initial_reading??0),d==='services'?p.rate:0]);
    await log(req.user.id,'building_family','إضافة اشتراك في '+d,q);
    return family.id;
   });res.status(201).json({id:result});
@@ -82,7 +84,8 @@ module.exports=function({auth,safe,HttpError,log}){
   });res.status(201).json({id});
  });
  route('get','/period/:id',async(req,res)=>{
-  const p=await db.get('SELECT * FROM building_periods WHERE id=?',[req.params.id]);
+  if(!validId(req.params.id))fail(400,'معرف غير صحيح');
+  const p=await db.get('SELECT * FROM building_periods WHERE id=?',[Number(req.params.id)]);
   if(!p)fail(404,'الفترة غير موجودة');if(!allowed(req.user,p.department))fail(403,'غير مصرح');
   res.json({period:p,rows:await rows(db,p)});
  });
@@ -97,7 +100,8 @@ module.exports=function({auth,safe,HttpError,log}){
     current=b.current_reading;amount=decimal(Math.round((Math.round(current*1000)-Math.round(Number(c.previous_reading)*1000))*cents(p.rate)/1000));
    }
    const paid=await q.get('SELECT COALESCE(SUM(amount),0) n FROM building_payments WHERE charge_id=?',[c.id]);
-   if(cents(amount)<cents(paid.n))fail(409,'المبلغ أقل من الدفعات المسجلة');
+   const row=(await rows(q,p)).find(r=>r.id===c.id);
+   if(cents(amount)+cents(row.previous_due)<cents(paid.n))fail(409,'المبلغ أقل من الدفعات المسجلة');
    await q.run('UPDATE building_charges SET current_reading=?,amount=?,note=? WHERE id=?',[current,amount,b.note.trim(),c.id]);
    await log(req.user.id,'building_reading','تحديث سجل #'+c.id,q);
   });res.json({ok:true});
@@ -110,7 +114,9 @@ module.exports=function({auth,safe,HttpError,log}){
    const prior=await q.get('SELECT * FROM building_payments WHERE request_id=?',[b.request_id]);
    if(prior){if(prior.charge_id!==c.id||cents(prior.amount)!==cents(b.amount))fail(409,'معرف مكرر');return}
    const paid=await q.get('SELECT COALESCE(SUM(amount),0) n FROM building_payments WHERE charge_id=?',[c.id]);
-   if(cents(paid.n)+cents(b.amount)>cents(c.amount))fail(400,'الدفعة أكبر من مستحق الفترة');
+   const row=(await rows(q,p)).find(r=>r.id===c.id);
+   if(p.department!=='services'&&c.current_reading===null)fail(409,'احفظ القراءة أولاً');
+   if(cents(paid.n)+cents(b.amount)>cents(c.amount)+cents(row.previous_due))fail(400,'الدفعة أكبر من إجمالي المستحق');
    await q.run('INSERT INTO building_payments(charge_id,amount,request_id,created_by) VALUES(?,?,?,?)',[c.id,b.amount,b.request_id,req.user.id]);
    await log(req.user.id,'building_payment','تسجيل دفعة للقسم '+p.department,q);
   });res.json({ok:true});
