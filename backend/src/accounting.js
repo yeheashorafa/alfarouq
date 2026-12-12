@@ -1,0 +1,76 @@
+const { validAmount, validDate } = require('./validation');
+
+const departments = ['water_internal', 'water_external', 'services'];
+const labels = { water_internal: 'المياه الداخلية', water_external: 'المياه الخارجية', services: 'الخدمات' };
+const manager = (u) => ['admin', 'finance'].includes(u.role);
+const allowed = (u, d) => departments.includes(d) && (manager(u) || u.role === d);
+const uuid = (v) =>
+  typeof v === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v);
+function scaled(v, scale) {
+  const n = Math.round(Number(v ?? 0) * scale);
+  if (!Number.isSafeInteger(n)) throw new RangeError('Amount out of range');
+  return n;
+}
+const cents = (v) => scaled(v, 100);
+const units = (v) => scaled(v, 1000);
+const decimal = (v) => (v / 100).toFixed(2);
+const validReading = (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e10 && Number(v.toFixed(3)) === v;
+const signedAmount = (v) => typeof v === 'number' && validAmount(Math.abs(v));
+function waterAmount(previous, current, rate) {
+  const delta = units(current) - units(previous);
+  if (delta < 0) throw new RangeError('Reading decreased');
+  const amount = (BigInt(delta) * BigInt(cents(rate)) + 500n) / 1000n;
+  if (amount > 99999999999999n) throw new RangeError('DECIMAL(14,2) overflow');
+  return decimal(Number(amount));
+}
+function validPeriod(d, starts, ends, rate) {
+  if (!departments.includes(d) || !validDate(starts) || !validDate(ends) || !validAmount(rate)) return false;
+  if (d !== 'services') return Date.parse(ends) - Date.parse(starts) === 7 * 86400000;
+  const last = new Date(starts);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  return starts.endsWith('-01') && ends === last.toISOString().slice(0, 10);
+}
+
+// Walk each subscription exactly once. Opening debt is a seed, never a recurring charge.
+// Payments offset the oldest balance first. Adjustments are never counted as cash.
+function balances(entries) {
+  const byFamily = new Map();
+  return entries.map((row) => {
+    const previous = byFamily.get(row.family_id) ?? cents(row.opening_due);
+    const paid = cents(row.paid),
+      change = cents(row.adjustment);
+    const due = previous + cents(row.amount) + change;
+    const remaining = due - paid;
+    if (remaining < 0) throw new RangeError('Overpaid period');
+    byFamily.set(row.family_id, remaining);
+    const consumption =
+      row.current_reading === null
+        ? null
+        : ((units(row.current_reading) - units(row.previous_reading)) / 1000).toFixed(3);
+    return {
+      ...row,
+      previous_due: decimal(previous),
+      total_due: decimal(due),
+      remaining: decimal(remaining),
+      previous_paid: decimal(Math.min(paid, Math.max(0, previous + Math.min(0, change)))),
+      consumption,
+      payment_status: remaining === 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid',
+    };
+  });
+}
+module.exports = {
+  departments,
+  labels,
+  manager,
+  allowed,
+  uuid,
+  cents,
+  units,
+  decimal,
+  validReading,
+  signedAmount,
+  waterAmount,
+  validPeriod,
+  balances,
+};

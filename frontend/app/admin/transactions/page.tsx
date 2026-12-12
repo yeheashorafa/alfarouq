@@ -2,9 +2,12 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { api } from '@/lib/api';
 import { CATEGORIES, fmtDate, money, today } from '@/lib/format';
+import { useAuth } from '@/components/auth';
 import type { Payer, Tx } from '@/lib/types';
 
 export default function Transactions() {
+  const {user}=useAuth();
+  const [more,setMore]=useState(false);
   const pending = useRef(false);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -19,8 +22,8 @@ export default function Transactions() {
   const [cancel, setCancel] = useState<{ id: number; reason: string } | null>(null);
 
   const load = useCallback(async () => {
-    const [a, b] = await Promise.all([api<{ list: Tx[] }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
-    setList(a.list); setPayers(b.payers); setLoaded(true);
+    const [a, b] = await Promise.all([api<{ list: Tx[];hasMore:boolean }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
+    setList(a.list); setMore(a.hasMore); setPayers(b.payers); setLoaded(true);
     setF((x) => (b.payers.some(p => String(p.id) === x.payer_id) ? x : { ...x, payer_id: '' }));
   }, []);
   useEffect(() => { load().catch((e) => setMsg({ok:false,m:e.message})); }, [load]);
@@ -56,7 +59,7 @@ export default function Transactions() {
 
   return (
     <>
-      <div className="head top"><h2>الحركات</h2></div>
+      <div className="head top"><h2>الحركات</h2>{(user?.role==='admin'||user?.role==='finance')&&<a className="btn ghost" href="/api/admin/transactions.xlsx" download>تصدير كل الحركات Excel</a>}</div>
       {msg && <div className={`alert ${msg.ok ? 'ok' : 'err'}`}>{msg.m}</div>}
       <form ref={formRef} className="card form" onSubmit={save}>
         <h3>{editing === null ? 'إضافة حركة جديدة' : 'تعديل الحركة'}</h3>
@@ -69,7 +72,7 @@ export default function Transactions() {
           <label>التاريخ<input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required /></label>
           <label htmlFor="transaction-payer">مسؤول الدفع<select id="transaction-payer" aria-label="مسؤول الدفع" className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })} required disabled={!loaded || !payers.length}><option value="">اختر مسؤول الدفع</option>{payers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label htmlFor="transaction-category">البند<select id="transaction-category" aria-label="البند" className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{[...new Set([...CATEGORIES, f.category])].map((c) => <option key={c}>{c}</option>)}</select></label>
-          <label className="wide">ملاحظة (تظهر للأعضاء)<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
+          <label className="wide">ملاحظة داخلية<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
         </div>
         {loaded && !payers.length && <p role="alert" className="alert err">لا يوجد مسؤولو دفع. أضف مسؤولًا من الإعدادات.</p>}
         {!loaded && <button type="button" className="btn ghost" onClick={() => load().catch(e => setMsg({ok:false,m:e.message}))}>إعادة تحميل البيانات</button>}
@@ -91,7 +94,7 @@ export default function Transactions() {
                 <td data-label="المبلغ"><b className={t.type === 'income' ? 'inc' : 'exp'}>{money(t.amount)}</b></td>
                 <td data-label="">
                   {t.status === 'cancelled' ? <small className="muted">ملغاة: {t.cancel_reason}</small>
-                    : cancel?.id === t.id ? (
+                    : t.transfer_id ? <span className="tag">تسليم معتمد #{t.transfer_id}</span> : cancel?.id === t.id ? (
                       <span className="inl">
                         <input className="input" autoFocus placeholder="سبب الإلغاء" value={cancel.reason} onChange={(e) => setCancel({ id: t.id, reason: e.target.value })} />
                         <button className="btn sm danger" onClick={doCancel} disabled={busy}>تأكيد</button>
@@ -103,6 +106,14 @@ export default function Transactions() {
             ))}
           </tbody>
         </table>
+        {more&&<button className="btn ghost" disabled={busy} onClick={async()=>{
+          const last=list.at(-1);if(!last||busy)return;
+          setBusy(true);
+          try{
+            const page=await api<{list:Tx[];hasMore:boolean}>('/api/admin/transactions?before_date='+last.date+'&before_id='+last.id);
+            setList(old=>[...old,...page.list]);setMore(page.hasMore);
+          }catch(e){flash(false,(e as Error).message)}finally{setBusy(false)}
+        }}>عرض حركات أقدم</button>}
       </section>
     </>
   );

@@ -7,7 +7,7 @@ if(!process.env.QA_ADMIN_PASSWORD) throw new Error('QA_ADMIN_PASSWORD required')
 const isolated=await createTestDatabase();
 const env={...process.env,...isolated.env,PORT:'4401',COOKIE_SECURE:'false',JWT_SECRET:randomBytes(32).toString('hex'),ADMIN_USERNAME:'qa_admin',ADMIN_NAME:'QA Admin',ADMIN_PASSWORD:process.env.QA_ADMIN_PASSWORD,APP_ORIGINS:'http://localhost:3000'};
 const backend=spawn(process.execPath,['src/server.js'],{cwd:'../backend',env,stdio:'inherit'});
-const frontend=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-p','3000'],{env:{...process.env,API_URL:'http://127.0.0.1:4401'},stdio:'inherit'});
+const frontend=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p','3000'],{env:{...process.env,API_URL:'http://127.0.0.1:4401'},stdio:'inherit'});
 let closing=false;
 async function stop(code=0){
  if(closing)return;closing=true;

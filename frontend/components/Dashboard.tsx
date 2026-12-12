@@ -80,7 +80,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
             </div>
           </section>
 
-          <section className="row r3">
+          {showBalance && <section className="row r3">
             {d.payers.map((p) => {
               return (
                 <div className="card payer" key={p.id}>
@@ -93,9 +93,9 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                 </div>
               );
             })}
-          </section>
+          </section>}
 
-          <section className="row r21">
+          <section className={showBalance ? "row r21" : "row"}>
             <div className="card">
               <h3>نمو الرصيد</h3>
               <div className="chart">
@@ -111,17 +111,17 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                 </ResponsiveContainer>
               </div>
             </div>
-            <div className="card">
+            {showBalance && <div className="card">
               <h3>سجل التعديلات</h3>
-              <ul className="log">
+              <ul className="log" tabIndex={0} aria-label="سجل التعديلات">
                 {d.audit.map((a) => (
                   <li key={a.id}><div>{a.details}<span>{fmtDateTime(a.at)}{a.author ? ` · ${a.author}` : ''}</span></div></li>
                 ))}
               </ul>
-            </div>
+            </div>}
           </section>
 
-          <section className="card" style={{ marginTop: 14 }}>
+          {showBalance && <section className="card" style={{ marginTop: 14 }}>
             <div className="head">
               <h3>آخر الحركات</h3>
               <div className="seg sm">
@@ -144,7 +144,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                 ))}
               </tbody>
             </table>
-          </section>
+          </section>}
         </>
       )}
     </>

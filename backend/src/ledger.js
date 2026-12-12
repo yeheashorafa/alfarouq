@@ -1,0 +1,89 @@
+const { balances, cents, decimal } = require('./accounting');
+
+// A single chronological query also retains charges from suspended subscriptions.
+async function ledger(q, department, familyId = null) {
+  const rows = await q.all(
+    `SELECT c.*,p.starts,p.ends,p.rate,p.status,p.department,s.opening_due,f.reference_code,
+   COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+     WHERE x.charge_id=c.id AND r.payment_id IS NULL),0) AS paid,
+   COALESCE((SELECT SUM(a.amount) FROM building_adjustments a WHERE a.charge_id=c.id),0) AS adjustment
+   FROM building_periods p JOIN building_charges c ON c.period_id=p.id
+   JOIN building_subscriptions s ON s.family_id=c.family_id AND s.department=p.department
+   JOIN building_families f ON f.id=c.family_id
+   WHERE p.department=?` +
+      (familyId === null ? '' : ' AND c.family_id=?') +
+      ' ORDER BY p.starts,c.family_name,c.id',
+    familyId === null ? [department] : [department, familyId]
+  );
+  return balances(rows);
+}
+async function families(q, d) {
+  const entries = await ledger(q, d);
+  const latest = new Map(entries.map((c) => [c.family_id, c]));
+  const result = await q.all(
+    `SELECT f.id,f.name,f.location,f.reference_code,s.active,s.initial_reading,s.opening_due
+ FROM building_families f JOIN building_subscriptions s ON s.family_id=f.id WHERE s.department=? ORDER BY f.name,f.id`,
+    [d]
+  );
+  return result.map((r) => ({ ...r, remaining: latest.get(r.id)?.remaining ?? r.opening_due }));
+}
+async function cash(q, d) {
+  const collected = await q.get(
+    `SELECT COALESCE(SUM(x.amount),0) AS n FROM building_payments x JOIN building_charges c ON c.id=x.charge_id
+ JOIN building_periods p ON p.id=c.period_id LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+ WHERE p.department=? AND r.payment_id IS NULL`,
+    [d]
+  );
+  const transfers = await q.all(
+    `SELECT t.id,t.department,t.amount,t.status,t.transaction_id,t.created_at,u.name AS sender,
+ v.name AS receiver,COALESCE(b.decision_date,x.date) AS decision_date,b.note
+ FROM building_transfers t LEFT JOIN building_transfer_decisions b ON b.transfer_id=t.id
+ JOIN users u ON u.id=t.created_by LEFT JOIN users v ON v.id=t.accepted_by LEFT JOIN transactions x ON x.id=t.transaction_id
+ WHERE t.department=? ORDER BY t.id DESC`,
+    [d]
+  );
+  const total = (status) => transfers.filter((t) => t.status === status).reduce((n, t) => n + cents(t.amount), 0);
+  const pending = total('pending'),
+    accepted = total('accepted');
+  return {
+    collected: Number(collected.n),
+    pending: pending / 100,
+    accepted: accepted / 100,
+    available: (cents(collected.n) - pending - accepted) / 100,
+    transfers,
+  };
+}
+async function statement(q, d, id) {
+  const family = await q.get(
+    `SELECT f.id,f.name,f.reference_code,s.active,s.initial_reading,s.opening_due FROM building_families f
+ JOIN building_subscriptions s ON s.family_id=f.id WHERE s.department=? AND f.id=?`,
+    [d, id]
+  );
+  if (!family) return null;
+  const rows = await ledger(q, d, id);
+  const payments = await q.all(
+    `SELECT x.id,x.charge_id,p.starts,x.amount,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
+ FROM building_payments x JOIN building_charges c ON c.id=x.charge_id JOIN building_periods p ON p.id=c.period_id JOIN users u ON u.id=x.created_by
+ LEFT JOIN building_payment_reversals r ON r.payment_id=x.id LEFT JOIN users v ON v.id=r.created_by
+ WHERE p.department=? AND c.family_id=? ORDER BY x.id DESC`,
+    [d, id]
+  );
+  const adjustments = await q.all(
+    `SELECT a.id,a.charge_id,p.starts,a.amount,a.reason,a.created_at,u.name AS author
+ FROM building_adjustments a JOIN building_charges c ON c.id=a.charge_id JOIN building_periods p ON p.id=c.period_id
+ JOIN users u ON u.id=a.created_by WHERE p.department=? AND c.family_id=? ORDER BY a.id DESC`,
+    [d, id]
+  );
+  const sum = (key) => decimal(rows.reduce((sum, r) => sum + cents(r[key]), 0));
+  return {
+    family,
+    rows,
+    payments,
+    adjustments,
+    remaining: rows.at(-1)?.remaining ?? family.opening_due,
+    amount: sum('amount'),
+    paid: sum('paid'),
+    adjustment: sum('adjustment'),
+  };
+}
+module.exports = { ledger, families, cash, statement };

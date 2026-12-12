@@ -124,7 +124,7 @@ const money = cents => cents / 100;
 const transactionSelect = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name FROM transactions t JOIN payers p ON p.id=t.payer_id';
 const amounts = rows => rows.map(row => ({ ...row, amount: number(row.amount) }));
 
-async function summary(q) {
+async function summary(q, publicOnly = false, restrictAudit = false) {
   const opening = minor(await getS('opening_balance', q));
   const totals = await q.all("SELECT type,SUM(amount) AS total,COUNT(*) AS count FROM transactions WHERE status='active' GROUP BY type");
   const income = minor(totals.find(row => row.type === 'income')?.total);
@@ -138,9 +138,25 @@ async function summary(q) {
   });
   const categories = (await q.all("SELECT category AS name,SUM(amount) AS value FROM transactions WHERE status='active' AND type='expense' GROUP BY category ORDER BY value DESC"))
     .map(row => ({ ...row, value: number(row.value) }));
+  if (publicOnly) {
+    // Public output is an allowlist. Custom category labels can contain names or notes.
+    const safeNames = new Set(['تعبئة مياه','خدمات','صيانة','كهرباء','نظافة','حارس العمارة','أخرى']);
+    const sums = new Map();
+    for (const {name,value} of categories) {
+      const key = name==='كهرباء الدرج' ? 'كهرباء' : safeNames.has(name) ? name : 'أخرى';
+      sums.set(key,(sums.get(key)||0)+minor(value));
+    }
+    const updated = await q.get("SELECT MAX(created_at) AS at FROM audit_log WHERE action IN ('add','edit','cancel','settings','building_transfer_decision')");
+    return {
+      building: await getS('building', q), updatedAt: updated.at, opening: money(opening),
+      income: money(income), expense: money(expense), balance: money(opening+income-expense), count, monthly,
+      categories: [...sums].map(([name,value])=>({name,value:money(value)})),
+      officer:'', payers:[], recent:[], audit:[]
+    };
+  }
   const payers = (await q.all("SELECT p.id,p.name,p.duty,COALESCE(SUM(CASE WHEN t.type='income' THEN t.amount ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN t.type='expense' THEN t.amount ELSE 0 END),0) AS spent FROM payers p LEFT JOIN transactions t ON t.payer_id=p.id AND t.status='active' GROUP BY p.id,p.name,p.duty ORDER BY p.id"))
     .map(row => ({ ...row, received: number(row.received), spent: number(row.spent) }));
-  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 15');
+  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id' + (restrictAudit ? " WHERE a.action IN ('add','edit','cancel','payer','settings')" : '') + ' ORDER BY a.id DESC LIMIT 15');
   const recent = amounts(await q.all(transactionSelect + ' ORDER BY t.date DESC,t.id DESC LIMIT 40'));
   return {
     building: await getS('building', q), officer: await getS('officer', q), updatedAt: audit[0]?.at || null,
@@ -152,8 +168,7 @@ route(app, 'get', '/api/public/:token', async (req, res) => {
   res.set('X-Robots-Tag', 'noindex');
   const data = await db.transaction(async q => {
     if (req.params.token !== await getS('share_token', q)) throw new HttpError(404, 'الرابط غير صالح');
-    const d=await summary(q);
-    return {...d,recent:[],audit:[],payers:[]};
+    return summary(q,true);
   });
   res.json(data);
 });
@@ -163,7 +178,7 @@ admin.use(safe(auth));
 admin.use((req,res,next)=>['admin','editor','finance'].includes(req.user.role)?next():bad(res,'غير مصرح لهذا القسم',403));
 
 route(admin, 'get', '/summary', async (req, res) => {
-  res.json(await db.transaction(async q => ({ ...await summary(q), token: await getS('share_token', q) })));
+  res.json(await db.transaction(async q => ({ ...await summary(q,false,req.user.role==='editor'), token: await getS('share_token', q) })));
 });
 route(admin, 'get', '/payers', async (req, res) => res.json({ payers: await db.all('SELECT id,name,duty FROM payers ORDER BY id') }));
 route(admin, 'post', '/payers', adminOnly, async (req, res) => {
@@ -178,9 +193,22 @@ route(admin, 'post', '/payers', adminOnly, async (req, res) => {
   });
   res.status(201).json({ ok: true, id: result.insertId });
 });
+const transactionDetails = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name,bt.id AS transfer_id FROM transactions t LEFT JOIN building_transfers bt ON bt.transaction_id=t.id JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by';
 route(admin, 'get', '/transactions', async (req, res) => {
-  const list = await db.all('SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name FROM transactions t JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by ORDER BY t.date DESC,t.id DESC LIMIT 500');
-  res.json({ list: amounts(list) });
+  const {before_date:date,before_id:id} = req.query;
+  const next = date!==undefined || id!==undefined;
+  if(next && (!validDate(date)||!validId(id)))return bad(res,'مؤشر صفحة غير صحيح');
+  const rows=await db.all(transactionDetails+(next?' WHERE t.date<? OR (t.date=? AND t.id<?)':'')+' ORDER BY t.date DESC,t.id DESC LIMIT 501',next?[date,date,Number(id)]:[]);
+  res.json({list:amounts(rows.slice(0,500)),hasMore:rows.length>500});
+});
+route(admin, 'get', '/transactions.xlsx', async (req,res)=>{
+  if(!['finance','admin'].includes(req.user.role))return bad(res,'للمدير والمسؤول المالي فقط',403);
+  const list=await db.all(transactionDetails+' ORDER BY t.date DESC,t.id DESC');
+  require('./xlsx').download(res,'transactions','الحركات المالية',[
+    ['رقم الحركة','التاريخ','النوع','المبلغ','البند','مسؤول الدفع','الملاحظات','الحالة','سبب الإلغاء','المدخل','رقم التسليم'],
+    ...list.map(t=>[t.id,t.date,t.type==='income'?'مدخول':'مصروف',Number(t.amount),t.category,t.payer_name,t.note,
+      t.status==='active'?'فعّالة':'ملغاة',t.cancel_reason,t.created_by_name,t.transfer_id])
+  ]);
 });
 route(admin, 'post', '/transactions', async (req, res) => {
   const b = req.body || {};
@@ -225,6 +253,7 @@ route(admin, 'patch', '/transactions/:id', async (req, res) => {
   await db.transaction(async q => {
     const old = await q.get('SELECT * FROM transactions WHERE id=? FOR UPDATE',[id]);
     if (!old) throw new HttpError(404,'الحركة غير موجودة');
+    if (await q.get('SELECT id FROM building_transfers WHERE transaction_id=?',[id])) throw new HttpError(409,'حركة تسليم معتمدة لا تعدل مباشرة');
     if (old.status !== 'active') throw new HttpError(409,'لا يمكن تعديل حركة ملغاة');
     const payer = await q.get('SELECT id,name FROM payers WHERE id=?',[fields.payer_id]);
     if (!payer) throw new HttpError(400,'اختر مسؤول الدفع');
@@ -243,6 +272,7 @@ route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
   await db.transaction(async q => {
     const t = await q.get('SELECT * FROM transactions WHERE id=? FOR UPDATE', [Number(req.params.id)]);
     if (!t) throw new HttpError(404, 'الحركة غير موجودة');
+    if (await q.get('SELECT id FROM building_transfers WHERE transaction_id=?',[t.id])) throw new HttpError(409,'حركة تسليم معتمدة لا تلغى مباشرة');
     if (t.status === 'cancelled') throw new HttpError(400, 'الحركة ملغاة مسبقًا');
     await q.run("UPDATE transactions SET status='cancelled',cancel_reason=? WHERE id=?", [reason.trim(), t.id]);
     await log(req.user.id, 'cancel', 'أُلغيت حركة ' + fmt(t.amount) + ' ₪ (' + (t.note || t.category) + ') — السبب: ' + reason.trim(), q);
@@ -268,18 +298,26 @@ route(admin, 'post', '/users', adminOnly, async (req, res) => {
 route(admin, 'patch', '/users/:id', adminOnly, async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const id = Number(req.params.id);
-  const { active, password } = req.body || {};
-  if (active === undefined && password === undefined) return bad(res, 'لا توجد بيانات للتحديث');
+  const { active, password, role } = req.body || {};
+  if (role !== undefined && (!['admin','editor','finance','water_internal','water_external','services'].includes(role) || id === req.user.id)) return bad(res,'صلاحية غير صحيحة');
+  if (active === undefined && password === undefined && role === undefined) return bad(res, 'لا توجد بيانات للتحديث');
   if (active !== undefined && typeof active !== 'boolean') return bad(res, 'حالة المستخدم غير صحيحة');
   if (password !== undefined && !validPassword(password)) return bad(res, 'كلمة المرور غير صالحة');
   if (active === false && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
   const hash = password === undefined ? null : await bcrypt.hash(password, 12);
   await db.transaction(async q => {
+    // Two administrators may try to disable each other concurrently.
+    const admins = await q.all("SELECT id FROM users WHERE active=1 AND role='admin' ORDER BY id FOR UPDATE");
+    if(!admins.some(u=>u.id===req.user.id)) throw new HttpError(403,'هذه الصلاحية للمدير فقط');
     const user = await q.get('SELECT id,name,active FROM users WHERE id=? FOR UPDATE', [id]);
     if (!user) throw new HttpError(404, 'المستخدم غير موجود');
     if (typeof active === 'boolean' && Number(active) !== user.active) {
       await q.run('UPDATE users SET active=?,session_version=session_version+1 WHERE id=?', [Number(active), id]);
       await log(req.user.id, 'user', (active ? 'فُعّل' : 'عُطّل') + ' حساب المستخدم: ' + user.name, q);
+    }
+    if (role !== undefined) {
+      await q.run('UPDATE users SET role=?,session_version=session_version+1 WHERE id=?',[role,id]);
+      await log(req.user.id,'user','تعديل صلاحية '+user.name,q);
     }
     if (hash) {
       await q.run('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', [hash, id]);
@@ -320,6 +358,7 @@ route(admin, 'get', '/backup', adminOnly, async (req, res) => {
   res.attachment('alfarouq-' + new Date().toISOString().slice(0,10) + '.json').json(snapshot);
 });
 app.use('/api/admin', admin);
+app.use('/api/building', require('./building')({auth,safe,HttpError,log}));
 async function health(req, res) {
   let connected = false;
   try {
@@ -345,6 +384,7 @@ app.use((err, req, res, next) => {
   if (err instanceof HttpError) return bad(res, err.message, err.status);
   if (err.type === 'entity.parse.failed') return bad(res, 'بيانات JSON غير صحيحة', 400);
   if (err.type === 'entity.too.large') return bad(res, 'حجم الطلب كبير', 413);
+  if (err.code === 'ER_LOCK_DEADLOCK' || err.code === 'ER_LOCK_WAIT_TIMEOUT') return bad(res,'تغيرت البيانات، أعد المحاولة',409);
   if (err.code === 'ER_DUP_ENTRY') return bad(res, 'البيانات موجودة مسبقًا', 409);
   console.error('API error:', err.code || err.name || 'Error');
   bad(res, 'خطأ في الخادم', 500);
@@ -352,7 +392,7 @@ app.use((err, req, res, next) => {
 if (require.main === module) {
   db.init().then(() => {
     const port = Number(process.env.PORT || 4000);
-    const server = app.listen(port, () => console.log('API listening on ' + port + ' (MySQL)'));
+    const server = app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log('API listening on ' + port + ' (MySQL)'));
     let closing = false;
     const stop = () => {
       if (closing) return;
