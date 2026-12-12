@@ -69,7 +69,7 @@ export default function Transactions() {
           <label>التاريخ<input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required /></label>
           <label htmlFor="transaction-payer">مسؤول الدفع<select id="transaction-payer" aria-label="مسؤول الدفع" className="input" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })} required disabled={!loaded || !payers.length}><option value="">اختر مسؤول الدفع</option>{payers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label htmlFor="transaction-category">البند<select id="transaction-category" aria-label="البند" className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{[...new Set([...CATEGORIES, f.category])].map((c) => <option key={c}>{c}</option>)}</select></label>
-          <label className="wide">ملاحظة (تظهر للأعضاء)<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
+          <label className="wide">ملاحظة داخلية<input className="input" value={f.note} maxLength={200} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="مثال: صيانة لمبات الدرج" /></label>
         </div>
         {loaded && !payers.length && <p role="alert" className="alert err">لا يوجد مسؤولو دفع. أضف مسؤولًا من الإعدادات.</p>}
         {!loaded && <button type="button" className="btn ghost" onClick={() => load().catch(e => setMsg({ok:false,m:e.message}))}>إعادة تحميل البيانات</button>}
@@ -91,7 +91,7 @@ export default function Transactions() {
                 <td data-label="المبلغ"><b className={t.type === 'income' ? 'inc' : 'exp'}>{money(t.amount)}</b></td>
                 <td data-label="">
                   {t.status === 'cancelled' ? <small className="muted">ملغاة: {t.cancel_reason}</small>
-                    : cancel?.id === t.id ? (
+                    : t.transfer_id ? <span className="tag">تسليم معتمد #{t.transfer_id}</span> : cancel?.id === t.id ? (
                       <span className="inl">
                         <input className="input" autoFocus placeholder="سبب الإلغاء" value={cancel.reason} onChange={(e) => setCancel({ id: t.id, reason: e.target.value })} />
                         <button className="btn sm danger" onClick={doCancel} disabled={busy}>تأكيد</button>

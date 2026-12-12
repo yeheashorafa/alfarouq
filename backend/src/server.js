@@ -124,7 +124,7 @@ const money = cents => cents / 100;
 const transactionSelect = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name FROM transactions t JOIN payers p ON p.id=t.payer_id';
 const amounts = rows => rows.map(row => ({ ...row, amount: number(row.amount) }));
 
-async function summary(q) {
+async function summary(q, publicOnly = false) {
   const opening = minor(await getS('opening_balance', q));
   const totals = await q.all("SELECT type,SUM(amount) AS total,COUNT(*) AS count FROM transactions WHERE status='active' GROUP BY type");
   const income = minor(totals.find(row => row.type === 'income')?.total);
@@ -138,6 +138,22 @@ async function summary(q) {
   });
   const categories = (await q.all("SELECT category AS name,SUM(amount) AS value FROM transactions WHERE status='active' AND type='expense' GROUP BY category ORDER BY value DESC"))
     .map(row => ({ ...row, value: number(row.value) }));
+  if (publicOnly) {
+    // Public output is an allowlist. Custom category labels can contain names or notes.
+    const safeNames = new Set(['تعبئة مياه','خدمات','صيانة','كهرباء','نظافة','حارس العمارة','أخرى']);
+    const sums = new Map();
+    for (const {name,value} of categories) {
+      const key = name==='كهرباء الدرج' ? 'كهرباء' : safeNames.has(name) ? name : 'أخرى';
+      sums.set(key,(sums.get(key)||0)+minor(value));
+    }
+    const updated = await q.get("SELECT MAX(created_at) AS at FROM audit_log WHERE action IN ('add','edit','cancel','settings','building_transfer_decision')");
+    return {
+      building: await getS('building', q), updatedAt: updated.at, opening: money(opening),
+      income: money(income), expense: money(expense), balance: money(opening+income-expense), count, monthly,
+      categories: [...sums].map(([name,value])=>({name,value:money(value)})),
+      officer:'', payers:[], recent:[], audit:[]
+    };
+  }
   const payers = (await q.all("SELECT p.id,p.name,p.duty,COALESCE(SUM(CASE WHEN t.type='income' THEN t.amount ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN t.type='expense' THEN t.amount ELSE 0 END),0) AS spent FROM payers p LEFT JOIN transactions t ON t.payer_id=p.id AND t.status='active' GROUP BY p.id,p.name,p.duty ORDER BY p.id"))
     .map(row => ({ ...row, received: number(row.received), spent: number(row.spent) }));
   const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 15');
@@ -152,8 +168,7 @@ route(app, 'get', '/api/public/:token', async (req, res) => {
   res.set('X-Robots-Tag', 'noindex');
   const data = await db.transaction(async q => {
     if (req.params.token !== await getS('share_token', q)) throw new HttpError(404, 'الرابط غير صالح');
-    const d=await summary(q);
-    return {...d,recent:[],audit:[],payers:[]};
+    return summary(q,true);
   });
   res.json(data);
 });
@@ -179,7 +194,7 @@ route(admin, 'post', '/payers', adminOnly, async (req, res) => {
   res.status(201).json({ ok: true, id: result.insertId });
 });
 route(admin, 'get', '/transactions', async (req, res) => {
-  const list = await db.all('SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name FROM transactions t JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by ORDER BY t.date DESC,t.id DESC LIMIT 500');
+  const list = await db.all('SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name,bt.id AS transfer_id FROM transactions t LEFT JOIN building_transfers bt ON bt.transaction_id=t.id JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by ORDER BY t.date DESC,t.id DESC LIMIT 500');
   res.json({ list: amounts(list) });
 });
 route(admin, 'post', '/transactions', async (req, res) => {
@@ -278,6 +293,9 @@ route(admin, 'patch', '/users/:id', adminOnly, async (req, res) => {
   if (active === false && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
   const hash = password === undefined ? null : await bcrypt.hash(password, 12);
   await db.transaction(async q => {
+    // Two administrators may try to disable each other concurrently.
+    const admins = await q.all("SELECT id FROM users WHERE active=1 AND role='admin' ORDER BY id FOR UPDATE");
+    if(!admins.some(u=>u.id===req.user.id)) throw new HttpError(403,'هذه الصلاحية للمدير فقط');
     const user = await q.get('SELECT id,name,active FROM users WHERE id=? FOR UPDATE', [id]);
     if (!user) throw new HttpError(404, 'المستخدم غير موجود');
     if (typeof active === 'boolean' && Number(active) !== user.active) {
@@ -353,6 +371,7 @@ app.use((err, req, res, next) => {
   if (err instanceof HttpError) return bad(res, err.message, err.status);
   if (err.type === 'entity.parse.failed') return bad(res, 'بيانات JSON غير صحيحة', 400);
   if (err.type === 'entity.too.large') return bad(res, 'حجم الطلب كبير', 413);
+  if (err.code === 'ER_LOCK_DEADLOCK' || err.code === 'ER_LOCK_WAIT_TIMEOUT') return bad(res,'تغيرت البيانات، أعد المحاولة',409);
   if (err.code === 'ER_DUP_ENTRY') return bad(res, 'البيانات موجودة مسبقًا', 409);
   console.error('API error:', err.code || err.name || 'Error');
   bad(res, 'خطأ في الخادم', 500);

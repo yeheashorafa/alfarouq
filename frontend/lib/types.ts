@@ -1,7 +1,7 @@
 export type Tx = {
   id: number; type: 'income' | 'expense'; amount: number; date: string; category: string;
   note: string | null; status: 'active' | 'cancelled'; cancel_reason: string | null;
-  payer_id: number; payer_name: string; created_by_name?: string | null;
+  payer_id: number; payer_name: string; transfer_id?: number | null; created_by_name?: string | null;
 };
 export type Payer = { id: number; name: string; duty: string };
 export type Summary = {

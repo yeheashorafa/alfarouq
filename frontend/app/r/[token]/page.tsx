@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { ShieldCheck } from 'lucide-react';
 import Dashboard from '@/components/Dashboard';
 import { api } from '@/lib/api';
 import { fmtDateTime, money } from '@/lib/format';
@@ -35,7 +34,6 @@ export default function PublicPage() {
             </div>
             <div className="meta">
               <span className="live"><i />آخر تحديث: {fmtDateTime(d.updatedAt)}</span>
-              {d.officer && <span><ShieldCheck size={14} /> المسؤول المالي: <b>{d.officer}</b></span>}
             </div>
           </div>
           <div className="bigbal">
@@ -47,7 +45,7 @@ export default function PublicPage() {
       <main className="container page">
         {err && <div role="alert" className="alert err">تعذر تحديث البيانات: {err}</div>}
         <Dashboard d={d} />
-        <footer className="foot">كل حركة مسجلة بتاريخها، والحركات لا تُحذف بل تُلغى مع بقاء أثرها في السجل.</footer>
+        <footer className="foot">تُحدّث الأرقام تلقائيًا كل دقيقة.</footer>
       </main>
     </>
   );

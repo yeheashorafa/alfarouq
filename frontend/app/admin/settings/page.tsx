@@ -49,7 +49,7 @@ export default function SettingsPage() {
           <h3>بيانات اللوحة</h3>
           <div className="fgrid">
             <label>اسم العمارة<input className="input" value={s.building} onChange={(e) => setS({ ...s, building: e.target.value })} /></label>
-            <label>اسم المسؤول المالي (يظهر للأعضاء)<input className="input" value={s.officer} onChange={(e) => setS({ ...s, officer: e.target.value })} /></label>
+            <label>اسم المسؤول المالي (داخلي)<input className="input" value={s.officer} onChange={(e) => setS({ ...s, officer: e.target.value })} /></label>
             <label>الرصيد الافتتاحي (₪)<input className="input" type="number" step="0.01" value={s.opening} onChange={(e) => setS({ ...s, opening: e.target.value })} /></label>
           </div>
           <button className="btn gold" onClick={() => run(() => api('/api/admin/settings', { method: 'PUT', body: { building: s.building, officer: s.officer, opening: Number(s.opening) } }), 'تم الحفظ')}>حفظ</button>
@@ -71,7 +71,7 @@ export default function SettingsPage() {
       {isAdmin && (
         <section className="card" style={{ marginTop: 14 }}>
           <h3>نسخة احتياطية</h3>
-          <p className="muted">حمّل تصدير JSON لبيانات النظام واحتفظ به في مكان آمن. يتضمن بيانات حساسة. للاستعادة الكاملة استخدم النسخ الاحتياطية لقاعدة MySQL على الاستضافة.</p>
+          <p className="muted">حمّل تصدير JSON لبيانات النظام واحتفظ به في مكان آمن. يتضمن بيانات حساسة. تتم الاستعادة من الخادم إلى قاعدة MySQL فارغة مع فحص سلامة النسخة.</p>
           <a className="btn ghost" href="/api/admin/backup" download>تنزيل نسخة JSON</a>
         </section>
       )}

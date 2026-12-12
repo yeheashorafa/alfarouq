@@ -1,6 +1,6 @@
 const mysql = require('mysql2/promise');
-const fs = require('node:fs');
-const path = require('node:path');
+const schema = require('./schema');
+const { checksum } = require('./restore');
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const { validPassword } = require('./validation');
@@ -56,8 +56,11 @@ async function withConnection(fn) {
 const all = (sql, params) => withConnection((_, q) => q.all(sql, params));
 const get = (sql, params) => withConnection((_, q) => q.get(sql, params));
 const run = (sql, params) => withConnection((_, q) => q.run(sql, params));
-async function transaction(fn) {
+async function transaction(fn, {fresh = false} = {}) {
   return withConnection(async (connection, q) => {
+    // Mutations look up a period before taking the department lock. A writer that
+    // waited on that lock must see the last committed payment, not an older snapshot.
+    await connection.query(fresh ? 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' : 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     await connection.beginTransaction();
     try { const result = await fn(q); await connection.commit(); return result; }
     catch (error) {
@@ -76,22 +79,16 @@ function init() {
     const acquired = await q.get('SELECT GET_LOCK(?, 30) AS acquired', [lock]);
     if (Number(acquired?.acquired) !== 1) throw new Error('Database migration lock unavailable');
     try {
-      const migration = fs.readFileSync(path.join(__dirname, '..', 'migrations', '001-initial.sql'), 'utf8');
-      for (const statement of migration.split(';').map(x => x.trim()).filter(Boolean)) {
-        await connection.query(statement);
-      }
+      await schema.core(connection);
       await q.run('INSERT IGNORE INTO schema_migrations(version) VALUES(?)', [1]);
-      await connection.query("CREATE TABLE IF NOT EXISTS transaction_requests (user_id INT UNSIGNED NOT NULL, request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, payload_hash CHAR(64) CHARACTER SET ascii NOT NULL, transaction_id INT UNSIGNED NULL, PRIMARY KEY(user_id,request_key), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(transaction_id) REFERENCES transactions(id)) ENGINE=InnoDB");
       await q.run('INSERT IGNORE INTO schema_migrations(version) VALUES(?)', [3]);
       if (!(await q.get('SELECT version FROM schema_migrations WHERE version=?',[4]))) {
-        await connection.query("ALTER TABLE users MODIFY role ENUM('admin','editor','finance','water_internal','water_external','services') NOT NULL DEFAULT 'editor'");
-        const sql=fs.readFileSync(path.join(__dirname,'..','migrations','004-building.sql'),'utf8');
-        for(const statement of sql.split(';').map(x=>x.trim()).filter(Boolean)) await connection.query(statement);
-        for(const [code,name] of [['water_internal','أبو العز شحادة'],['water_external','أبو أدم الحلاق'],['services','أبو مصعب صبح']]){
-          const payer=await q.get('SELECT id FROM payers WHERE name=? ORDER BY id LIMIT 1',[name]);
-          await q.run('INSERT IGNORE INTO building_departments(code,payer_id) VALUES(?,?)',[code,payer?.id ?? null]);
-        }
+        await schema.building(connection);
         await q.run('INSERT INTO schema_migrations(version) VALUES(?)',[4]);
+      }
+      if (!(await q.get('SELECT version FROM schema_migrations WHERE version=?',[5]))) {
+        await schema.settlements(connection);
+        await q.run('INSERT INTO schema_migrations(version) VALUES(?)',[5]);
       }
       await connection.beginTransaction();
       try {
@@ -108,7 +105,7 @@ function init() {
         if (!(await q.get('SELECT version FROM schema_migrations WHERE version=?', [2]))) {
           const payers = [
             ['أبو كريم الشرفا', 'مسؤول دفع'],
-            ['أبو أدم الحلاق', 'مياه خارجي'],
+            ['أبو آدم الحلاق', 'مياه خارجي'],
             ['أبو العز شحادة', 'مياه داخلي'],
             ['أبو مصعب صبح', 'خدمات']
           ];
@@ -129,8 +126,8 @@ function init() {
           const hash = await bcrypt.hash(password, 12);
           await q.run("INSERT INTO users(username,name,password_hash,role) VALUES(?,?,?,'admin')", [username, name, hash]);
         }
-        for(const [code,name] of [['water_internal','أبو العز شحادة'],['water_external','أبو أدم الحلاق'],['services','أبو مصعب صبح']]){
-          const payer=await q.get('SELECT id FROM payers WHERE name=? ORDER BY id LIMIT 1',[name]);
+        for(const [code,name] of [['water_internal','أبو العز شحادة'],['water_external','أبو آدم الحلاق'],['services','أبو مصعب صبح']]){
+          const payer=await q.get('SELECT id FROM payers WHERE name IN (?,?) ORDER BY id LIMIT 1',[name,code==='water_external'?'أبو أدم الحلاق':name]);
           if(payer) await q.run('UPDATE building_departments SET payer_id=? WHERE code=? AND payer_id IS NULL',[payer.id,code]);
         }
         await connection.commit();
@@ -144,9 +141,9 @@ function init() {
 }
 async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
-  const tables = ['schema_migrations','users','payers','transactions','audit_log','settings','transaction_requests','building_departments','building_families','building_subscriptions','building_periods','building_charges','building_payments','building_transfers'];
+  const tables = schema.tables;
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [4]))) {
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [5]))) {
     throw new Error('Required building migration missing');
   }
   if (!(await get("SELECT id FROM users WHERE role='admin' AND active=1 LIMIT 1"))) {
@@ -156,11 +153,12 @@ async function verifySchema() {
 async function snapshot() {
   return transaction(async q => {
     const data = {};
-    for (const table of ['schema_migrations','users','payers','transactions','audit_log','settings','transaction_requests','building_departments','building_families','building_subscriptions','building_periods','building_charges','building_payments','building_transfers']) {
+    for (const table of schema.tables) {
       // Table names are fixed internal constants, never request input.
       data[table] = await q.all('SELECT * FROM ' + table);
     }
-    return { format: 'alfarouq-mysql-json-v1', exportedAt: new Date().toISOString(), data };
+    return { format: 'alfarouq-mysql-json-v1', exportedAt: new Date().toISOString(), data, sha256: checksum(data) };
   });
 }
-module.exports = { init, all, get, run, transaction, health, verifySchema, snapshot, close: () => pool.end() };
+const write = fn => transaction(fn, {fresh:true});
+module.exports = { init, write, withConnection, all, get, run, transaction, health, verifySchema, snapshot, close: () => pool.end() };
