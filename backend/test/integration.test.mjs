@@ -121,9 +121,3 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/auth/me','GET',undefined,changed.cookie)).status,200);
   assert.equal((await request('/api/auth/logout','POST',{},changed.cookie)).status,200);
 });
-
-// Report the dependency changes npm resolved on CI so the checked-in lock can be reconciled.
-if (process.env.GITHUB_ACTIONS === 'true') {
-  const {execFileSync} = await import('node:child_process');
-  console.log(execFileSync('git',['diff','--','package-lock.json'],{encoding:'utf8'}));
-}

@@ -128,7 +128,7 @@ function init() {
         }
         for(const [code,name] of [['water_internal','أبو العز شحادة'],['water_external','أبو آدم الحلاق'],['services','أبو مصعب صبح']]){
           const payer=await q.get('SELECT id FROM payers WHERE name IN (?,?) ORDER BY id LIMIT 1',[name,code==='water_external'?'أبو أدم الحلاق':name]);
-          if(payer) await q.run('UPDATE building_departments SET payer_id=? WHERE code=? AND payer_id IS NULL',[payer.id,code]);
+          await q.run('INSERT INTO building_departments(code,payer_id) VALUES(?,?) ON DUPLICATE KEY UPDATE payer_id=COALESCE(payer_id,?)',[code,payer?.id??null,payer?.id??null]);
         }
         await connection.commit();
       } catch (err) {
@@ -146,6 +146,8 @@ async function verifySchema() {
   if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [5]))) {
     throw new Error('Required building migration missing');
   }
+  const links = await get("SELECT COUNT(*) n FROM building_departments WHERE code IN ('services','water_internal','water_external')");
+  if(Number(links.n)!==3) throw new Error('Missing departments');
   if (!(await get("SELECT id FROM users WHERE role='admin' AND active=1 LIMIT 1"))) {
     throw new Error('Active administrator missing');
   }
