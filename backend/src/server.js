@@ -152,13 +152,15 @@ route(app, 'get', '/api/public/:token', async (req, res) => {
   res.set('X-Robots-Tag', 'noindex');
   const data = await db.transaction(async q => {
     if (req.params.token !== await getS('share_token', q)) throw new HttpError(404, 'الرابط غير صالح');
-    return summary(q);
+    const d=await summary(q);
+    return {...d,recent:[],audit:[],payers:[]};
   });
   res.json(data);
 });
 
 const admin = express.Router();
 admin.use(safe(auth));
+admin.use((req,res,next)=>['admin','editor','finance'].includes(req.user.role)?next():bad(res,'غير مصرح لهذا القسم',403));
 
 route(admin, 'get', '/summary', async (req, res) => {
   res.json(await db.transaction(async q => ({ ...await summary(q), token: await getS('share_token', q) })));
@@ -254,7 +256,7 @@ route(admin, 'post', '/users', adminOnly, async (req, res) => {
   if (typeof username !== 'string' || !/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) return bad(res, 'اكتب الاسم');
   if (!validPassword(password)) return bad(res, 'كلمة المرور غير صالحة');
-  if (!['admin','editor'].includes(role)) return bad(res, 'صلاحية غير صحيحة');
+  if (!['admin','editor','finance','water_internal','water_external','services'].includes(role)) return bad(res, 'صلاحية غير صحيحة');
   const hash = await bcrypt.hash(password, 12);
   await db.transaction(async q => {
     if (await q.get('SELECT id FROM users WHERE username=?', [username])) throw new HttpError(409, 'اسم المستخدم مستخدم مسبقًا');
