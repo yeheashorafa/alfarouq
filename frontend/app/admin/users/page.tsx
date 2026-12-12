@@ -5,7 +5,10 @@ import { useAuth } from '@/components/auth';
 import { api } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 
-type U = { id: number; username: string; name: string; role: 'admin' | 'editor'; active: number; created_at: string };
+import { roleLabels } from '@/lib/building';
+import type { Role } from '@/lib/types';
+
+type U = { id: number; username: string; name: string; role: Role; active: number; created_at: string };
 
 export default function UsersPage() {
   const { user } = useAuth();
@@ -39,7 +42,7 @@ export default function UsersPage() {
           <label>الاسم<input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required /></label>
           <label>اسم المستخدم (إنجليزي)<input className="input" dir="ltr" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoCapitalize="none" required /></label>
           <label>كلمة المرور (8 أحرف+)<input className="input" dir="ltr" type="password" minLength={8} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label>
-          <label>الصلاحية<select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="editor">محرر (يضيف الحركات)</option><option value="admin">مدير (كل الصلاحيات)</option></select></label>
+          <label>الصلاحية<select aria-label="الصلاحية" className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{Object.entries(roleLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
         </div>
         <button className="btn gold">إضافة</button>
       </form>
@@ -52,7 +55,7 @@ export default function UsersPage() {
               <tr key={u.id} className={u.active ? '' : 'x'}>
                 <td data-label="الاسم">{u.name}<small className="muted"> · {fmtDateTime(u.created_at)}</small></td>
                 <td data-label="المستخدم" dir="ltr">{u.username}</td>
-                <td data-label="الصلاحية">{u.role === 'admin' ? 'مدير' : 'محرر'}</td>
+                <td data-label="الصلاحية">{u.id === user?.id ? roleLabels[u.role] : <select aria-label={'صلاحية '+u.name} className="input" value={u.role} onChange={e=>{if(confirm('تغيير صلاحية المستخدم؟')) void patch(u.id,{role:e.target.value},'تم تغيير الصلاحية');}}>{Object.entries(roleLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>}</td>
                 <td data-label="الحالة">{u.active ? 'فعّال' : 'معطّل'}</td>
                 <td data-label="">
                   {reset?.id === u.id ? (
