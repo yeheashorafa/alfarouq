@@ -21,7 +21,7 @@ export default function Login() {
       <div className="lbrand">
         <img src="/logo.jpg" alt="شعار عمارة الفاروق" />
         <h1>عمارة الفاروق</h1>
-        <p>لوحة إدارة القسم المالي</p>
+        <p>نظام إدارة العمارة</p>
       </div>
       <div className="lform">
         <form onSubmit={submit} className="card lcard">
