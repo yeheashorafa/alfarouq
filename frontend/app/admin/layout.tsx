@@ -16,8 +16,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const isLogin = path === '/admin/login';
 
   useEffect(() => {
-    if (isLogin) { setReady(true); return; }
-    api<{ user: User }>('/api/auth/me').then((r) => { setUser(r.user); setReady(true); }).catch(() => router.replace('/admin/login'));
+    if (isLogin) { setUser(null); setReady(false); return; }
+    let active=true;
+    api<{ user: User }>('/api/auth/me').then((r) => { if(active){setUser(r.user); setReady(true);} }).catch(() => {if(active)router.replace('/admin/login')});
+    return ()=>{active=false};
   }, [isLogin, router]);
 
   useEffect(() => { if (!isLogin && user && isDepartment(user.role) && path !== '/admin/building/'+user.role && path !== '/admin/account') router.replace('/admin/building/'+user.role); }, [user,path,isLogin,router]);
@@ -26,7 +28,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const scoped = isDepartment(user.role);
   const manager = user.role === 'admin' || user.role === 'finance';
-  const nav = scoped ? [{href:'/admin/building/'+user.role,label:roleLabels[user.role],icon:Droplets},{href:'/admin/account',label:'حسابي',icon:KeyRound}] : [
+  const nav = scoped ? [{href:'/admin/building/'+user.role,label:roleLabels[user.role],icon:user.role==='services'?Building2:Droplets},{href:'/admin/account',label:'حسابي',icon:KeyRound}] : [
     { href: '/admin', label: 'نظرة عامة', icon: LayoutDashboard },
     { href: '/admin/transactions', label: 'الحركات', icon: ArrowLeftRight },
     ...(user.role === 'admin' ? [{ href: '/admin/users', label: 'المستخدمون', icon: Users }] : []),
@@ -42,7 +44,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <div className="brand"><img src="/logo.jpg" alt="" /><div><b>عمارة الفاروق</b><small>نظام إدارة العمارة</small></div></div>
           <nav className="nav">
             {nav.map((n) => (
-              <Link key={n.href} href={n.href} className={path === n.href ? 'on' : ''}><n.icon size={19} />{n.label}</Link>
+              <Link key={n.href} href={n.href} className={path === n.href || (n.href==='/admin/building' && path.startsWith(n.href+'/')) ? 'on' : ''}><n.icon size={19} />{n.label}</Link>
             ))}
           </nav>
           <div className="me"><div><b>{user.name}</b><small>{roleLabels[user.role]}</small></div>
@@ -51,7 +53,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <main className="main">{!scoped || path === "/admin/building/"+user.role || path === "/admin/account" ? children : null}</main>
         <nav className="bottom">
           {nav.map((n) => (
-            <Link key={n.href} href={n.href} className={path === n.href ? 'on' : ''}><n.icon size={21} /><span>{n.label}</span></Link>
+            <Link key={n.href} href={n.href} className={path === n.href || (n.href==='/admin/building' && path.startsWith(n.href+'/')) ? 'on' : ''}><n.icon size={21} /><span>{n.label}</span></Link>
           ))}
           <button onClick={logout}><LogOut size={21} /><span>خروج</span></button>
         </nav>

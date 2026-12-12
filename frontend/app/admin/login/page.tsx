@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import {isDepartment} from '@/lib/building';
+import type {User} from '@/lib/types';
 
 export default function Login() {
   const router = useRouter();
@@ -12,7 +14,7 @@ export default function Login() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { await api('/api/auth/login', { body: { username: u, password: p } }); router.replace('/admin'); }
+    try { const {user}=await api<{user:User}>('/api/auth/login', { body: { username: u, password: p } }); router.replace(isDepartment(user.role)?'/admin/building/'+user.role:'/admin'); }
     catch (x) { setErr((x as Error).message); setBusy(false); }
   };
 

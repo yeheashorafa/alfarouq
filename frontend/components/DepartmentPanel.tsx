@@ -1,52 +1,652 @@
 'use client';
-import {useCallback,useEffect,useRef,useState} from 'react';
-import {api} from '@/lib/api';
-import {today,money} from '@/lib/format';
-import {departmentLabels} from '@/lib/building';
-import {useAuth} from '@/components/auth';
-import type {Department} from '@/lib/types';
-type Period={id:number;starts:string;ends:string;rate:string;status:'open'|'closed'};
-type Family={id:number;name:string;reference_code:string;active:number;initial_reading:string;opening_due:string};
-type Charge={id:number;family_name:string;previous_reading:string|null;current_reading:string|null;amount:string;paid:string;previous_due:string;note:string};
-type Transfer={id:number;amount:string;status:string;transaction_id:number|null};
-const base='/api/building';
-export default function DepartmentPanel({department:d}:{department:Department}){
- const {user}=useAuth(),services=d==='services',manager=user?.role==='admin'||user?.role==='finance';
- const [families,setFamilies]=useState<Family[]>([]),[periods,setPeriods]=useState<Period[]>([]),[id,setId]=useState<number|null>(null);
- const [detail,setDetail]=useState<{period:Period;rows:Charge[]}|null>(null),[funds,setFunds]=useState<{available:number;transfers:Transfer[]}>({available:0,transfers:[]});
- const [family,setFamily]=useState({name:'',reference_code:'',initial_reading:'0',opening_due:'0'});
- const [start,setStart]=useState(services?today().slice(0,7)+'-01':today()),[rate,setRate]=useState(services?'50':''),[transfer,setTransfer]=useState('');
- const [msg,setMsg]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
- const pending=useRef(false),keys=useRef(new Map<string,string>());
- const requestId=(key:string)=>{let v=keys.current.get(key);if(!v){v=crypto.randomUUID();keys.current.set(key,v)}return v};
- const load=useCallback(async()=>{const [f,p,t]=await Promise.all([api<{families:Family[]}>(base+'/'+d+'/families'),api<{periods:Period[]}>(base+'/'+d+'/periods'),api<typeof funds>(base+'/'+d+'/transfers')]);setFamilies(f.families);setPeriods(p.periods);setFunds(t);setId(old=>old??p.periods[0]?.id??null)},[d]);
- useEffect(()=>{load().catch(e=>setMsg(e.message))},[load]);
- const refresh=useCallback(async()=>{if(id!==null)setDetail(await api<{period:Period;rows:Charge[]}>(base+'/period/'+id))},[id]);
- useEffect(()=>{let active=true;setDetail(null);if(id!==null)api<{period:Period;rows:Charge[]}>(base+'/period/'+id).then(v=>{if(active)setDetail(v)}).catch(e=>{if(active)setMsg(e.message)});return()=>{active=false}},[id]);
- async function run(fn:()=>Promise<unknown>){if(pending.current)return;pending.current=true;setBusy(true);setMsg('');try{await fn();await load();await refresh();setMsg('تم الحفظ بنجاح')}catch(e){setMsg((e as Error).message)}finally{pending.current=false;setBusy(false)}}
- const end=()=>{const dt=new Date(start+'T00:00:00Z');if(services){dt.setUTCMonth(dt.getUTCMonth()+1);dt.setUTCDate(0)}else dt.setUTCDate(dt.getUTCDate()+7);return dt.toISOString().slice(0,10)};
- const open=detail?.period.status==='open';
- const total=(key:'amount'|'paid'|'previous_due')=>(detail?.rows.reduce((sum,r)=>sum+Math.round(Number(r[key])*100),0)??0)/100;
- return <><div className="head top"><h2>{departmentLabels[d]}</h2></div>
- {msg&&<p role="status" className="card">{msg}</p>}
- <section className="card"><h3>العائلات والاشتراكات</h3><form onSubmit={e=>{e.preventDefault();void run(async()=>{await api(base+'/'+d+'/families',{body:{...family,initial_reading:Number(family.initial_reading),opening_due:Number(family.opening_due)}});setFamily({name:'',reference_code:'',initial_reading:'0',opening_due:'0'})})}}><div className="fgrid">
- <label>اسم العائلة<input className="input" required maxLength={120} value={family.name} onChange={e=>setFamily({...family,name:e.target.value})}/></label>
- <label>رقم الشقة أو المرجع<input className="input" maxLength={60} value={family.reference_code} onChange={e=>setFamily({...family,reference_code:e.target.value})}/></label>
- {!services&&<label>القراءة الأولية<input className="input" type="number" min="0" step=".001" required value={family.initial_reading} onChange={e=>setFamily({...family,initial_reading:e.target.value})}/></label>}
- <label>الرصيد السابق<input className="input" type="number" min="0" step=".01" required value={family.opening_due} onChange={e=>setFamily({...family,opening_due:e.target.value})}/></label></div><button className="btn gold" disabled={busy}>إضافة اشتراك</button></form>
- <details><summary>عرض الاشتراكات ({families.length})</summary><ul className="plist">{families.map(f=><li key={f.id}><span>{f.name} {f.reference_code}</span><button className="btn sm ghost" disabled={busy} onClick={()=>void run(()=>api(base+'/'+d+'/families/'+f.id,{method:'PATCH',body:{active:!f.active}}))}>{f.active?'إيقاف الاشتراك':'تفعيل الاشتراك'}</button></li>)}</ul></details></section>
- <section className="card" style={{marginTop:14}}><h3>إنشاء {services?'شهر':'أسبوع'} جديد</h3><form onSubmit={e=>{e.preventDefault();void run(async()=>{const p=await api<{id:number}>(base+'/'+d+'/periods',{body:{starts:start,ends:end(),rate:Number(rate)}});setId(p.id)})}}><div className="fgrid"><label>بداية الفترة<input className="input" type={services?'month':'date'} value={services?start.slice(0,7):start} required onChange={e=>setStart(services?e.target.value+'-01':e.target.value)}/></label><label>{services?'الاشتراك الشهري':'سعر وحدة المياه'} (₪)<input className="input" type="number" min=".01" step=".01" required value={rate} onChange={e=>setRate(e.target.value)}/></label></div><button className="btn gold" disabled={busy||periods.some(p=>p.status==='open')}>إنشاء الفترة</button></form></section>
- <section className="card" style={{marginTop:14}}><h3>الكشف والأرشيف</h3><label>الفترة<select className="input" aria-label="الفترة" disabled={busy} value={id??''} onChange={e=>setId(Number(e.target.value)||null)}><option value="">اختر الفترة</option>{periods.map(p=><option key={p.id} value={p.id}>{p.starts} — {p.ends} ({p.status==='open'?'مفتوحة':'مغلقة'})</option>)}</select></label>
- {detail&&detail.period.id===id&&<><p>السعر: {money(Number(detail.period.rate))} | {open?'مفتوحة':'مغلقة'}</p><div className="kpis">{[['المستحق الحالي',total('amount')],['المدفوع',total('paid')],['السابق',total('previous_due')],['المتبقي',total('amount')+total('previous_due')-total('paid')]].map(([l,v])=><div className="card" key={l}><small>{l}</small><h3>{money(Number(v))}</h3></div>)}</div>
- <label>بحث عن عائلة<input className="input" value={search} onChange={e=>setSearch(e.target.value)}/></label>
- <div className="building-grid">{detail.rows.filter(r=>r.family_name.includes(search)).map(r=><ChargeCard key={r.id+':'+r.current_reading+':'+r.note+':'+r.paid} row={r} services={services} open={!!open} busy={busy} save={(current,note)=>run(()=>api(base+'/period/'+id+'/charge/'+r.id,{method:'PATCH',body:{current_reading:current,note}}))} pay={amount=>run(async()=>{const k='payment:'+r.id+':'+amount;await api(base+'/period/'+id+'/charge/'+r.id+'/payment',{body:{amount,request_id:requestId(k)}});keys.current.delete(k)})}/>)}</div>
- {(open||user?.role==='admin')&&<button className="btn ghost" disabled={busy} onClick={()=>{if(confirm(open?'إغلاق الفترة؟':'إعادة فتح الفترة؟'))void run(()=>api(base+'/period/'+id+'/status',{body:{status:open?'closed':'open'}}))}}>{open?'حفظ وإغلاق الفترة':'إعادة فتح الفترة'}</button>}</>}
- </section>
- <section className="card" style={{marginTop:14}}><h3>تسليم الأموال</h3><p>المتاح للتسليم: {money(funds.available)}</p><form onSubmit={e=>{e.preventDefault();void run(async()=>{const k='transfer:'+transfer;await api(base+'/'+d+'/transfers',{body:{amount:Number(transfer),request_id:requestId(k)}});keys.current.delete(k);setTransfer('')})}}><label>مبلغ التسليم<input className="input" type="number" min=".01" max={funds.available} step=".01" required value={transfer} onChange={e=>setTransfer(e.target.value)}/></label><button className="btn gold" disabled={busy||funds.available<=0}>إرسال طلب تسليم</button></form>
- <ul className="plist">{funds.transfers.map(t=><li key={t.id}><span>#{t.id} — {money(Number(t.amount))} — {t.status==='accepted'?'مستلم':t.status==='pending'?'بانتظار الاستلام':'مرفوض'}</span>{manager&&t.status==='pending'&&<span className="inl">{['accepted','rejected'].map(status=><button key={status} className="btn sm ghost" disabled={busy} onClick={()=>{if(confirm('تأكيد القرار؟'))void run(()=>api(base+'/transfer/'+t.id+'/decision',{body:{status,date:today()}}))}}>{status==='accepted'?'تأكيد الاستلام':'رفض'}</button>)}</span>}</li>)}</ul></section></>
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '@/lib/api';
+import { today, money, fmtDate } from '@/lib/format';
+import { departmentLabels } from '@/lib/building';
+import { useAuth } from '@/components/auth';
+import type { Department } from '@/lib/types';
+import {
+  base,
+  endDate,
+  shiftDate,
+  statuses,
+  sum,
+  path,
+  type Period,
+  type Charge,
+  type Family,
+  type Person,
+  type Funds,
+  type Run,
+} from '@/lib/operations';
+import { CashTotals, Handover, Totals } from './BuildingSummary';
+import BuildingFamilies from './BuildingFamilies';
+import BuildingExcel from './BuildingExcel';
+import { ArrowRight, NotebookTabs, Users, Wallet, Sheet } from 'lucide-react';
+
+const tabs = [
+  ['الكشف والتحصيل', NotebookTabs],
+  ['العائلات', Users],
+  ['التسليمات', Wallet],
+  ['ملفات Excel', Sheet],
+] as const;
+type Bundle = {
+  families: Family[];
+  directory: Person[];
+  periods: Period[];
+  funds: Funds;
+  detail?: { period: Period; rows: Charge[] };
+};
+type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
+
+export default function DepartmentPanel({ department: d }: { department: Department }) {
+  const { user } = useAuth(),
+    services = d === 'services',
+    admin = user?.role === 'admin',
+    manager = admin || user?.role === 'finance';
+  const [tab, setTab] = useState(0),
+    [data, setData] = useState<Bundle | null>(null),
+    [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(''),
+    [error, setError] = useState('');
+  const pending = useRef(false),
+    keys = useRef(new Map<string, string>()),
+    selection = useRef<number | undefined>(undefined),
+    seq = useRef(0);
+  const url = base + '/' + d;
+  const load = useCallback(async () => {
+    const version = ++seq.current;
+    const [family, { periods }, funds] = await Promise.all([
+      api<{ families: Family[]; directory: Person[] }>(url + '/families'),
+      api<{ periods: Period[] }>(url + '/periods'),
+      api<Funds>(url + '/transfers'),
+    ]);
+    const id = periods.some((p) => p.id === selection.current) ? selection.current : periods[0]?.id;
+    const detail = id ? await api<NonNullable<Bundle['detail']>>(base + '/period/' + id) : undefined;
+    if (version === seq.current) {
+      selection.current = id;
+      setData({ ...family, periods, funds, detail });
+    }
+  }, [url]);
+  useEffect(() => {
+    void load().catch((e) => setError(e.message));
+    return () => {
+      seq.current++;
+    };
+  }, [load]);
+  const run: Run = async (fn, message = 'تم الحفظ بنجاح') => {
+    if (pending.current) return false;
+    pending.current = true;
+    setBusy(true);
+    setMsg('');
+    setError('');
+    let saved = false;
+    try {
+      await fn();
+      saved = true;
+      await load();
+      setMsg(message);
+      return true;
+    } catch (e) {
+      setError((saved ? 'تعذّر تحديث العرض، حدّث البيانات قبل تكرار العملية. ' : '') + (e as Error).message);
+      return saved;
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  const post: Post = async (endpoint, body, message) => {
+    const key = JSON.stringify([endpoint, body]);
+    if (!keys.current.has(key)) keys.current.set(key, crypto.randomUUID());
+    const result = await run(
+      () => api(endpoint, { body: { ...body, request_id: keys.current.get(key) } }),
+      message
+    );
+    if (result) keys.current.delete(key);
+    return result;
+  };
+  const detail = data?.detail,
+    period = detail?.period,
+    last = data?.periods[0];
+  return (
+    <div className="building">
+      <div className="head top">
+        <div>
+          {manager && (
+            <Link className="back-link" href="/admin/building">
+              <ArrowRight size={15} /> جميع الأقسام
+            </Link>
+          )}
+          <h2>{departmentLabels[d]}</h2>
+        </div>
+        <button className="btn ghost" disabled={busy} onClick={() => void run(async () => {}, 'تم التحديث')}>
+          تحديث
+        </button>
+      </div>
+      <div className="building-tabs">
+        {tabs.map(([label, Icon], i) => (
+          <button
+            key={label}
+            aria-pressed={tab === i}
+            disabled={busy}
+            onClick={() => {
+              setTab(i);
+              setMsg('');
+              setError('');
+            }}
+          >
+            <Icon size={18} aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="building-notice">
+        {error && (
+          <div role="alert" className="alert err">
+            {error}
+          </div>
+        )}
+        {msg && (
+          <div className="alert ok" role="status">
+            {msg}
+          </div>
+        )}
+      </div>
+      {!data && !error && <p role="status">جارٍ التحميل…</p>}
+      {data && (
+        <>
+          {(tab === 0 || tab === 3) && data.periods.length > 0 && (
+            <div className="period-picker">
+              <label>
+                الفترة
+                <select
+                  className="input"
+                  aria-label="الفترة"
+                  disabled={busy}
+                  value={period?.id || ''}
+                  onChange={(e) => {
+                    selection.current = Number(e.target.value);
+                    void run(async () => {}, '');
+                  }}
+                >
+                  {data.periods.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {fmtDate(p.starts)} — {fmtDate(p.ends)} · {p.status === 'open' ? 'مفتوحة' : 'مغلقة'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {period && (
+                <a className="btn ghost" href={url + '/excel/period?period=' + period.id} download>
+                  تنزيل كشف الفترة
+                </a>
+              )}
+            </div>
+          )}
+          {tab === 0 && (
+            <>
+              {last?.status !== 'open' && (
+                <NewPeriod
+                  key={last?.id || 0}
+                  services={services}
+                  last={last}
+                  busy={busy}
+                  submit={(body) =>
+                    run(async () => {
+                      const p = await api<{ id: number }>(url + '/periods', { body });
+                      selection.current = p.id;
+                    }, 'تم إنشاء الفترة')
+                  }
+                />
+              )}
+              {detail && (
+                <PeriodPanel
+                  key={detail.period.id}
+                  {...detail}
+                  services={services}
+                  manager={manager}
+                  admin={admin}
+                  last={last?.id === detail.period.id}
+                  busy={busy}
+                  run={run}
+                  post={post}
+                />
+              )}
+              {!detail && (
+                <p className="card empty">أضف العائلات يدويًا أو من ملف Excel، ثم أنشئ أول فترة لبدء التحصيل.</p>
+              )}
+            </>
+          )}
+          {tab === 1 && (
+            <BuildingFamilies
+              department={d}
+              families={data.families}
+              directory={data.directory}
+              admin={admin}
+              manager={manager}
+              busy={busy}
+              run={run}
+            />
+          )}
+          {tab === 2 && (
+            <>
+              <CashTotals funds={data.funds} />
+              <section className="card">
+                <h3>تسليم الأموال</h3>
+                <p className="muted">يُحجز المبلغ عند الإرسال ويُضاف للصندوق بعد تأكيد الاستلام.</p>
+                <form
+                  className="period-picker"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const form = e.currentTarget;
+                    const amount = Number(new FormData(form).get('amount'));
+                    if (await post(url + '/transfers', { amount }, 'تم إرسال طلب التسليم')) form.reset();
+                  }}
+                >
+                  <label>
+                    مبلغ التسليم
+                    <input
+                      className="input"
+                      name="amount"
+                      type="number"
+                      min=".01"
+                      max={Math.min(1e7, data.funds.available)}
+                      step=".01"
+                      required
+                    />
+                  </label>
+                  <button className="btn gold" disabled={busy || data.funds.available <= 0}>
+                    إرسال طلب تسليم
+                  </button>
+                </form>
+              </section>
+              <section className="card">
+                <h3>سجل التسليمات</h3>
+                {!data.funds.transfers.length && <p className="muted">لا توجد تسليمات بعد.</p>}
+                {data.funds.transfers.map((t) => (
+                  <Handover key={t.id} t={t} manager={manager} busy={busy} run={run} />
+                ))}
+              </section>
+            </>
+          )}
+          {tab === 3 && (
+            <BuildingExcel
+              key={period?.id || 0}
+              department={d}
+              period={period}
+              manager={manager}
+              busy={busy}
+              run={run}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
 }
-function ChargeCard({row:r,services,open,busy,save,pay}:{row:Charge;services:boolean;open:boolean;busy:boolean;save:(n:number|null,note:string)=>Promise<void>;pay:(n:number)=>Promise<void>}){
- const [current,setCurrent]=useState(r.current_reading??''),[note,setNote]=useState(r.note),[payment,setPayment]=useState('');
- const remaining=Math.round((Number(r.amount)-Number(r.paid))*100)/100;
- return <article className="card"><h3>{r.family_name}</h3>{!services&&<p>السابقة: {r.previous_reading} | الحالية: {r.current_reading??'—'}</p>}<p>السابق: {money(Number(r.previous_due))} | الحالي: {money(Number(r.amount))} | المدفوع: {money(Number(r.paid))}</p><p>متبقي الحالي: {money(remaining)} — {remaining===0?'مسدد':Number(r.paid)>0?'جزئي':'غير مسدد'}</p>{open&&<><form onSubmit={e=>{e.preventDefault();void save(services?null:Number(current),note)}}>{!services&&<label>القراءة الحالية<input className="input" type="number" min={Number(r.previous_reading)} step=".001" required value={current} onChange={e=>setCurrent(e.target.value)}/></label>}<label>ملاحظات<input className="input" maxLength={300} value={note} onChange={e=>setNote(e.target.value)}/></label><button className="btn sm gold" disabled={busy}>حفظ السجل</button></form><form onSubmit={e=>{e.preventDefault();void pay(Number(payment))}}><label>دفعة<input className="input" type="number" min=".01" max={remaining} step=".01" required value={payment} onChange={e=>setPayment(e.target.value)}/></label><button className="btn sm ghost" disabled={busy||remaining<=0}>تسجيل دفعة</button> <button type="button" className="btn sm ghost" disabled={busy||remaining<=0} onClick={()=>void pay(remaining)}>دفع كامل الحالي</button></form></>}{!open&&<p>{r.note}</p>}</article>
+
+function NewPeriod({
+  services,
+  last,
+  busy,
+  submit,
+}: {
+  services: boolean;
+  last?: Period;
+  busy: boolean;
+  submit: (body: object) => Promise<boolean>;
+}) {
+  const date = last ? (services ? shiftDate(last.ends, 1) : last.ends) : today();
+  const [start, setStart] = useState(services ? date.slice(0, 7) + '-01' : date);
+  const [rate, setRate] = useState(last?.rate ?? (services ? '50' : ''));
+  const end = start ? endDate(start, services) : '';
+  return (
+    <section className="card">
+      <h3>إنشاء {services ? 'شهر' : 'أسبوع'} جديد</h3>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit({ starts: start, ends: end, rate: Number(rate) });
+        }}
+      >
+        <div className="fgrid">
+          <label>
+            بداية الفترة
+            <input
+              className="input"
+              type={services ? 'month' : 'date'}
+              value={services ? start.slice(0, 7) : start}
+              required
+              onChange={(e) => setStart(e.target.value + (services && e.target.value ? '-01' : ''))}
+            />
+          </label>
+          <label>
+            {services ? 'الاشتراك الشهري' : 'سعر وحدة المياه'} (₪)
+            <input
+              className="input"
+              type="number"
+              min=".01"
+              max="10000000"
+              step=".01"
+              required
+              value={rate}
+              onChange={(e) => setRate(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="head">
+          <span className="muted">{end && <>حتى {fmtDate(end)} · السعر خاص بهذه الفترة</>}</span>
+          <button className="btn gold" disabled={busy || !start}>
+            إنشاء الفترة
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+type PanelProps = {
+  period: Period;
+  rows: Charge[];
+  services: boolean;
+  manager: boolean;
+  admin: boolean;
+  last: boolean;
+  busy: boolean;
+  run: Run;
+  post: Post;
+};
+function PeriodPanel({ period: p, rows, services, manager, admin, last, busy, run, post }: PanelProps) {
+  const [search, setSearch] = useState(''),
+    [filter, setFilter] = useState(''),
+    [correct, setCorrect] = useState(false);
+  const open = p.status === 'open';
+  const visible = rows.filter(
+    (r) =>
+      (r.family_name + ' ' + r.reference_code).includes(search.trim()) &&
+      (!filter || (filter === 'missing' ? r.current_reading === null : r.payment_status === filter))
+  );
+  return (
+    <>
+      <section className="card">
+        <div className="head">
+          <h3>
+            كشف {services ? 'الشهر' : 'الأسبوع'} · {fmtDate(p.starts)}
+          </h3>
+          <span className="tag">
+            {open ? 'مفتوحة' : 'مغلقة'} · {money(Number(p.rate))}
+          </span>
+        </div>
+        <Totals
+          items={[
+            ['المستحق السابق', sum(rows, 'previous_due')],
+            ['المستحق الحالي', sum(rows, 'amount')],
+            ['التسويات', sum(rows, 'adjustment')],
+            ['المدفوع', sum(rows, 'paid')],
+            ['المتبقي', sum(rows, 'remaining')],
+          ]}
+        />
+        <div className="fgrid">
+          <label>
+            بحث عن عائلة
+            <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </label>
+          <label>
+            حالة السداد
+            <select className="input" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">كل العائلات ({rows.length})</option>
+              {Object.entries(statuses).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+              {!services && <option value="missing">بانتظار القراءة</option>}
+            </select>
+          </label>
+        </div>
+        {!open && admin && (
+          <label className="check">
+            <input type="checkbox" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
+            تصحيح إداري للفترة المغلقة مع إعادة حساب الترحيل
+          </label>
+        )}
+      </section>
+      <div className="building-grid">
+        {visible.map((r) => (
+          <ChargeCard
+            key={[r.id, r.current_reading, r.note, r.paid, r.adjustment, r.previous_due, p.status].join(':')}
+            row={r}
+            services={services}
+            manager={manager}
+            busy={busy}
+            editable={open || (admin && correct)}
+            run={run}
+            post={post}
+          />
+        ))}
+      </div>
+      {!visible.length && (
+        <p className="card empty">{rows.length ? 'لا توجد نتائج مطابقة.' : 'لا توجد اشتراكات لهذه الفترة.'}</p>
+      )}
+      {(open || (admin && last)) && (
+        <div className="actions">
+          <button
+            className="btn ghost"
+            disabled={busy}
+            onClick={async () => {
+              if (confirm(open ? 'تأكيد إغلاق الفترة؟' : 'إعادة فتح الفترة؟')) {
+                if (
+                  await run(() =>
+                    api(base + '/period/' + p.id + '/status', { body: { status: open ? 'closed' : 'open' } })
+                  )
+                )
+                  setCorrect(false);
+              }
+            }}
+          >
+            {open ? 'حفظ وإغلاق الفترة' : 'إعادة فتح الفترة'}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ChargeCard({
+  row: r,
+  services,
+  manager,
+  busy,
+  editable,
+  run,
+  post,
+}: {
+  row: Charge;
+  services: boolean;
+  manager: boolean;
+  busy: boolean;
+  editable: boolean;
+  run: Run;
+  post: Post;
+}) {
+  const [current, setCurrent] = useState(r.current_reading ?? ''),
+    [note, setNote] = useState(r.note),
+    [payment, setPayment] = useState('');
+  const remaining = Number(r.remaining),
+    waiting = !services && r.current_reading === null;
+  const changed = !services && current !== '' && Number(current) !== Number(r.current_reading);
+  const pay = (amount: number) => post(path(r) + '/payment', { amount }, 'تم تسجيل الدفعة');
+  return (
+    <article className="card charge-card">
+      <div className="head">
+        <h3>
+          {r.family_name} {r.reference_code && <small className="muted">· {r.reference_code}</small>}
+        </h3>
+        <span className={'status ' + (waiting ? 'pending' : r.payment_status)}>
+          {waiting ? 'بانتظار القراءة' : statuses[r.payment_status]}
+        </span>
+      </div>
+      {!services && (
+        <div className="meter">
+          <span>
+            السابقة <b>{r.previous_reading}</b>
+          </span>
+          <span>
+            الحالية <b>{r.current_reading ?? '—'}</b>
+          </span>
+          <span>
+            الاستهلاك <b>{r.consumption ?? '—'}</b>
+          </span>
+        </div>
+      )}
+      <div className="st">
+        <span>السابق</span>
+        <bdi>{money(Number(r.previous_due))}</bdi>
+      </div>
+      <div className="st">
+        <span>الحالي</span>
+        <bdi>{money(Number(r.amount))}</bdi>
+      </div>
+      {Number(r.adjustment) !== 0 && (
+        <div className="st">
+          <span>التسويات</span>
+          <bdi>{money(Number(r.adjustment))}</bdi>
+        </div>
+      )}
+      <div className="st">
+        <span>المدفوع</span>
+        <bdi className="inc">{money(Number(r.paid))}</bdi>
+      </div>
+      <div className="st">
+        <strong>إجمالي المتبقي</strong>
+        <bdi className={remaining ? 'exp' : 'inc'}>{money(remaining)}</bdi>
+      </div>
+      {editable ? (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(() =>
+                api(path(r), {
+                  method: 'PATCH',
+                  body: { current_reading: services ? null : Number(current), note },
+                })
+              );
+            }}
+          >
+            {!services && (
+              <label>
+                القراءة الحالية
+                <input
+                  className="input"
+                  type="number"
+                  min={Number(r.previous_reading)}
+                  max="10000000000"
+                  step=".001"
+                  required
+                  value={current}
+                  onChange={(e) => setCurrent(e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              ملاحظات
+              <input className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+            </label>
+            <button className="btn sm ghost" disabled={busy}>
+              حفظ السجل
+            </button>
+          </form>
+          {remaining > 0 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void pay(Number(payment));
+              }}
+            >
+              <label>
+                دفعة
+                <input
+                  className="input"
+                  type="number"
+                  min=".01"
+                  max={Math.min(1e7, remaining)}
+                  step=".01"
+                  required
+                  value={payment}
+                  onChange={(e) => setPayment(e.target.value)}
+                />
+              </label>
+              <div className="actions">
+                <button className="btn sm gold" disabled={busy || changed}>
+                  تسجيل دفعة
+                </button>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  disabled={busy || changed || remaining > 1e7}
+                  onClick={() => {
+                    if (confirm('تأكيد استلام ' + money(remaining) + ' من ' + r.family_name + '؟'))
+                      void pay(remaining);
+                  }}
+                >
+                  دفع كامل المستحق
+                </button>
+              </div>
+              {changed ? (
+                <small>احفظ القراءة قبل تسجيل الدفعة.</small>
+              ) : (
+                waiting && <small>المبلغ المتاح للسداد يشمل المستحق السابق فقط حتى حفظ القراءة.</small>
+              )}
+            </form>
+          )}
+          {manager && (
+            <details>
+              <summary>تسوية أو دعم</summary>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  void post(
+                    path(r) + '/adjustment',
+                    { amount: Number(data.get('value')) * Number(data.get('sign')), reason: data.get('reason') },
+                    'تم تسجيل تسوية غير نقدية'
+                  );
+                }}
+              >
+                <label>
+                  نوع التسوية
+                  <select className="input" name="sign">
+                    <option value="-1">تخفيض أو دعم</option>
+                    <option value="1">زيادة المستحق</option>
+                  </select>
+                </label>
+                <label>
+                  مبلغ التسوية
+                  <input
+                    className="input"
+                    name="value"
+                    type="number"
+                    required
+                    step=".01"
+                    min=".01"
+                    max="10000000"
+                  />
+                </label>
+                <label>
+                  سبب التسوية
+                  <input className="input" name="reason" required minLength={3} maxLength={200} />
+                </label>
+                <button className="btn sm ghost" disabled={busy}>
+                  تسجيل تسوية
+                </button>
+              </form>
+            </details>
+          )}
+        </>
+      ) : (
+        r.note && <p>{r.note}</p>
+      )}
+    </article>
+  );
 }
