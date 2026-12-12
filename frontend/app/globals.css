@@ -209,6 +209,7 @@ background:var(--n9)}
 .status.paid,.status.accepted{background:#e8f6ed;color:var(--inc)}
 .status.partial,.status.pending{background:#fff5df;color:#75440e}
 .building .family p,.building .handover p,.family .head,.handover .head{margin:0}
+.log:focus-visible,.preview-list:focus-visible{outline:2px solid var(--focus);outline-offset:4px}
 .preview-list{max-height:420px;overflow:auto;margin:14px 0}
 .card:has(.tbl){min-width:0}
 .tbl .input{min-width:0}

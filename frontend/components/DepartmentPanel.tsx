@@ -188,7 +188,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
             <>
               {last?.status !== 'open' && (
                 <NewPeriod
-                  key={last?.id || 0}
+                  key={'new-'+(last?.id || 0)}
                   services={services}
                   last={last}
                   busy={busy}
@@ -202,7 +202,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               )}
               {detail && (
                 <PeriodPanel
-                  key={detail.period.id}
+                  key={'detail-'+detail.period.id}
                   {...detail}
                   services={services}
                   manager={manager}

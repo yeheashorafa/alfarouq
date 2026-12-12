@@ -28,7 +28,7 @@ export default function BuildingFamilies({
   const [existing, setExisting] = useState(''),
     [search, setSearch] = useState(''),
     [account, setAccount] = useState<number | null>(null);
-  const [edit, setEdit] = useState<Person | null>(null);
+  const [edit, setEdit] = useState<Family | null>(null);
   const [statement, setStatement] = useState<Statement | null>(null),
     [error, setError] = useState('');
   useEffect(() => {
@@ -185,7 +185,16 @@ export default function BuildingFamilies({
                       await run(() =>
                         api(url + '/' + f.id, {
                           method: 'PATCH',
-                          body: { name: edit.name, reference_code: edit.reference_code },
+                          body: {
+                            name: edit.name,
+                            reference_code: edit.reference_code,
+                            ...(Number(edit.initial_reading) !== Number(f.initial_reading)
+                              ? { initial_reading: Number(edit.initial_reading) }
+                              : {}),
+                            ...(Number(edit.opening_due) !== Number(f.opening_due)
+                              ? { opening_due: Number(edit.opening_due) }
+                              : {}),
+                          },
                         })
                       )
                     )
@@ -213,7 +222,36 @@ export default function BuildingFamilies({
                         onChange={(e) => setEdit({ ...edit, reference_code: e.target.value })}
                       />
                     </label>
+                    {!services && (
+                      <label>
+                        تصحيح القراءة الأولية
+                        <input
+                          className="input"
+                          required
+                          type="number"
+                          min="0"
+                          max="10000000000"
+                          step=".001"
+                          value={edit.initial_reading}
+                          onChange={(e) => setEdit({ ...edit, initial_reading: e.target.value })}
+                        />
+                      </label>
+                    )}
+                    <label>
+                      تصحيح الرصيد الافتتاحي
+                      <input
+                        className="input"
+                        required
+                        type="number"
+                        min="0"
+                        max="10000000"
+                        step=".01"
+                        value={edit.opening_due}
+                        onChange={(e) => setEdit({ ...edit, opening_due: e.target.value })}
+                      />
+                    </label>
                   </div>
+                  <p className="muted">تتطلب الأرصدة والقراءات الافتتاحية صلاحية المدير بعد إغلاق أول فترة.</p>
                   <div className="actions">
                     <button disabled={busy} className="btn gold">
                       حفظ التعديل

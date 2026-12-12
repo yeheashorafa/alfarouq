@@ -113,7 +113,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
             </div>
             {showBalance && <div className="card">
               <h3>سجل التعديلات</h3>
-              <ul className="log">
+              <ul className="log" tabIndex={0} aria-label="سجل التعديلات">
                 {d.audit.map((a) => (
                   <li key={a.id}><div>{a.details}<span>{fmtDateTime(a.at)}{a.author ? ` · ${a.author}` : ''}</span></div></li>
                 ))}

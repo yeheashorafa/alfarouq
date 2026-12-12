@@ -2,9 +2,12 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { api } from '@/lib/api';
 import { CATEGORIES, fmtDate, money, today } from '@/lib/format';
+import { useAuth } from '@/components/auth';
 import type { Payer, Tx } from '@/lib/types';
 
 export default function Transactions() {
+  const {user}=useAuth();
+  const [more,setMore]=useState(false);
   const pending = useRef(false);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -19,8 +22,8 @@ export default function Transactions() {
   const [cancel, setCancel] = useState<{ id: number; reason: string } | null>(null);
 
   const load = useCallback(async () => {
-    const [a, b] = await Promise.all([api<{ list: Tx[] }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
-    setList(a.list); setPayers(b.payers); setLoaded(true);
+    const [a, b] = await Promise.all([api<{ list: Tx[];hasMore:boolean }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
+    setList(a.list); setMore(a.hasMore); setPayers(b.payers); setLoaded(true);
     setF((x) => (b.payers.some(p => String(p.id) === x.payer_id) ? x : { ...x, payer_id: '' }));
   }, []);
   useEffect(() => { load().catch((e) => setMsg({ok:false,m:e.message})); }, [load]);
@@ -56,7 +59,7 @@ export default function Transactions() {
 
   return (
     <>
-      <div className="head top"><h2>الحركات</h2></div>
+      <div className="head top"><h2>الحركات</h2>{(user?.role==='admin'||user?.role==='finance')&&<a className="btn ghost" href="/api/admin/transactions.xlsx" download>تصدير كل الحركات Excel</a>}</div>
       {msg && <div className={`alert ${msg.ok ? 'ok' : 'err'}`}>{msg.m}</div>}
       <form ref={formRef} className="card form" onSubmit={save}>
         <h3>{editing === null ? 'إضافة حركة جديدة' : 'تعديل الحركة'}</h3>
@@ -103,6 +106,14 @@ export default function Transactions() {
             ))}
           </tbody>
         </table>
+        {more&&<button className="btn ghost" disabled={busy} onClick={async()=>{
+          const last=list.at(-1);if(!last||busy)return;
+          setBusy(true);
+          try{
+            const page=await api<{list:Tx[];hasMore:boolean}>('/api/admin/transactions?before_date='+last.date+'&before_id='+last.id);
+            setList(old=>[...old,...page.list]);setMore(page.hasMore);
+          }catch(e){flash(false,(e as Error).message)}finally{setBusy(false)}
+        }}>عرض حركات أقدم</button>}
       </section>
     </>
   );

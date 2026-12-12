@@ -412,6 +412,45 @@ test('public summaries contain aggregates only and old share links expire', asyn
   await reject(404, null, '/api/public/' + token);
 });
 
+test('opening corrections, access control, payer changes and financial Excel', async () => {
+  const entries = (await ok(inside, '/water_internal/families')).families;
+  const family = entries.find((f) => f.reference_code === '001');
+  const url = '/water_internal/families/' + family.id;
+  await reject(403, finance, url, { opening_due: 1 }, 'PATCH');
+  await reject(403, inside, url, { initial_reading: 1 }, 'PATCH');
+  await reject(409, admin, url, { initial_reading: 11 }, 'PATCH');
+  await reject(400, admin, url, { initial_reading: 99 }, 'PATCH');
+  await ok(admin, url, { initial_reading: 10, opening_due: 0.5 }, 'PATCH');
+  const statement = await ok(admin, url + '/statement');
+  assert.equal(statement.rows[0].previous_reading, '10.000');
+  assert.equal(statement.rows[0].amount, '6.38');
+  assert.equal(statement.remaining, '0.88');
+  await ok(admin, url, { initial_reading: 10.125, opening_due: 0 }, 'PATCH');
+  await ok(finance, url, { name: 'الاسم الجديد', reference_code: 'U-901' }, 'PATCH');
+  const edited = await ok(admin, url + '/statement');
+  assert.equal(edited.remaining, '0.00');
+  assert.equal(edited.rows[0].family_name, 'اسم محمي');
+  assert.equal(edited.rows.at(-1).family_name, 'الاسم الجديد');
+  const payer = (await ok(admin, '/finance')).sections.find((s) => s.department === inside).payer;
+  await ok(admin, '/water_internal/payer', { payer_id: 42 }, 'PATCH');
+  assert.equal((await ok(finance, '/finance')).sections.find((s) => s.department === inside).payer.id, 42);
+  const prior = await db.get(
+    'SELECT t.payer_id FROM transactions t JOIN building_transfers b ON b.transaction_id=t.id WHERE b.department=?',
+    [inside]
+  );
+  assert.equal(prior.payer_id, payer.id);
+  await reject(403, editor, '/api/admin/transactions.xlsx');
+  const sheet = readSheet(await ok(finance, '/api/admin/transactions.xlsx'));
+  assert.equal(sheet.length, 5);
+  assert.equal(sheet.filter((r) => r.values[10]).length, 4);
+  await reject(400, finance, '/api/admin/transactions?before_id=invalid');
+  const history = (await ok(finance, '/api/admin/transactions?before_date=2026-12-01&before_id=100')).list;
+  assert.deepEqual(
+    history.map((x) => x.id),
+    [91]
+  );
+});
+
 test('role changes invalidate sessions and protect administration', async () => {
   const users = (await ok(admin, '/api/admin/users')).users;
   const target = users.find((u) => u.role === editor);

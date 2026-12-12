@@ -135,7 +135,7 @@ export default function BuildingExcel({
           {preview?.preview && (
             <>
               <h4>عدد الصفوف المراد حفظها ({preview.count})</h4>
-              <div className="preview-list">
+              <div className="preview-list" tabIndex={0} role="region" aria-label="معاينة الصفوف">
                 <table className="tbl">
                   <thead>
                     <tr>

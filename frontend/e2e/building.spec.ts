@@ -55,7 +55,18 @@ test.beforeAll(async ({ request }) => {
     expect(result.status()).toBe(201);
   }
 });
+const browserErrors = new WeakMap<Page, string[]>();
+test.afterEach(async ({ page }) => {
+  expect(browserErrors.get(page) || []).toEqual([]);
+});
 test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  browserErrors.set(page, errors);
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /same key|hydration failed|uncontrolled input/i.test(msg.text()))
+      errors.push(msg.text());
+  });
   page.on('dialog', async (dialog) => dialog.accept(dialog.type() === 'prompt' ? 'تصحيح الدفعة' : undefined));
 });
 
@@ -128,6 +139,8 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   expect(after.balance - initial.balance).toBe(120);
   await page.goto('/admin/transactions');
   await expect(page.getByText(/تسليم معتمد/).first()).toBeVisible();
+  const exported = await downloadSheet(page, 'تصدير كل الحركات Excel');
+  expect(exported.some((r: { values: string[] }) => r.values[3] === '120' && r.values[10])).toBeTruthy();
   await page.goto('/r/' + after.token);
   await expect(page.getByText('الرصيد الحالي للصندوق')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(

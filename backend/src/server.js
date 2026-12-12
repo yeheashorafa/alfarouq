@@ -124,7 +124,7 @@ const money = cents => cents / 100;
 const transactionSelect = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name FROM transactions t JOIN payers p ON p.id=t.payer_id';
 const amounts = rows => rows.map(row => ({ ...row, amount: number(row.amount) }));
 
-async function summary(q, publicOnly = false) {
+async function summary(q, publicOnly = false, restrictAudit = false) {
   const opening = minor(await getS('opening_balance', q));
   const totals = await q.all("SELECT type,SUM(amount) AS total,COUNT(*) AS count FROM transactions WHERE status='active' GROUP BY type");
   const income = minor(totals.find(row => row.type === 'income')?.total);
@@ -156,7 +156,7 @@ async function summary(q, publicOnly = false) {
   }
   const payers = (await q.all("SELECT p.id,p.name,p.duty,COALESCE(SUM(CASE WHEN t.type='income' THEN t.amount ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN t.type='expense' THEN t.amount ELSE 0 END),0) AS spent FROM payers p LEFT JOIN transactions t ON t.payer_id=p.id AND t.status='active' GROUP BY p.id,p.name,p.duty ORDER BY p.id"))
     .map(row => ({ ...row, received: number(row.received), spent: number(row.spent) }));
-  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 15');
+  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id' + (restrictAudit ? " WHERE a.action IN ('add','edit','cancel','payer','settings')" : '') + ' ORDER BY a.id DESC LIMIT 15');
   const recent = amounts(await q.all(transactionSelect + ' ORDER BY t.date DESC,t.id DESC LIMIT 40'));
   return {
     building: await getS('building', q), officer: await getS('officer', q), updatedAt: audit[0]?.at || null,
@@ -178,7 +178,7 @@ admin.use(safe(auth));
 admin.use((req,res,next)=>['admin','editor','finance'].includes(req.user.role)?next():bad(res,'غير مصرح لهذا القسم',403));
 
 route(admin, 'get', '/summary', async (req, res) => {
-  res.json(await db.transaction(async q => ({ ...await summary(q), token: await getS('share_token', q) })));
+  res.json(await db.transaction(async q => ({ ...await summary(q,false,req.user.role==='editor'), token: await getS('share_token', q) })));
 });
 route(admin, 'get', '/payers', async (req, res) => res.json({ payers: await db.all('SELECT id,name,duty FROM payers ORDER BY id') }));
 route(admin, 'post', '/payers', adminOnly, async (req, res) => {
@@ -193,9 +193,22 @@ route(admin, 'post', '/payers', adminOnly, async (req, res) => {
   });
   res.status(201).json({ ok: true, id: result.insertId });
 });
+const transactionDetails = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name,bt.id AS transfer_id FROM transactions t LEFT JOIN building_transfers bt ON bt.transaction_id=t.id JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by';
 route(admin, 'get', '/transactions', async (req, res) => {
-  const list = await db.all('SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,u.name AS created_by_name,bt.id AS transfer_id FROM transactions t LEFT JOIN building_transfers bt ON bt.transaction_id=t.id JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by ORDER BY t.date DESC,t.id DESC LIMIT 500');
-  res.json({ list: amounts(list) });
+  const {before_date:date,before_id:id} = req.query;
+  const next = date!==undefined || id!==undefined;
+  if(next && (!validDate(date)||!validId(id)))return bad(res,'مؤشر صفحة غير صحيح');
+  const rows=await db.all(transactionDetails+(next?' WHERE t.date<? OR (t.date=? AND t.id<?)':'')+' ORDER BY t.date DESC,t.id DESC LIMIT 501',next?[date,date,Number(id)]:[]);
+  res.json({list:amounts(rows.slice(0,500)),hasMore:rows.length>500});
+});
+route(admin, 'get', '/transactions.xlsx', async (req,res)=>{
+  if(!['finance','admin'].includes(req.user.role))return bad(res,'للمدير والمسؤول المالي فقط',403);
+  const list=await db.all(transactionDetails+' ORDER BY t.date DESC,t.id DESC');
+  require('./xlsx').download(res,'transactions','الحركات المالية',[
+    ['رقم الحركة','التاريخ','النوع','المبلغ','البند','مسؤول الدفع','الملاحظات','الحالة','سبب الإلغاء','المدخل','رقم التسليم'],
+    ...list.map(t=>[t.id,t.date,t.type==='income'?'مدخول':'مصروف',Number(t.amount),t.category,t.payer_name,t.note,
+      t.status==='active'?'فعّالة':'ملغاة',t.cancel_reason,t.created_by_name,t.transfer_id])
+  ]);
 });
 route(admin, 'post', '/transactions', async (req, res) => {
   const b = req.body || {};
@@ -379,7 +392,7 @@ app.use((err, req, res, next) => {
 if (require.main === module) {
   db.init().then(() => {
     const port = Number(process.env.PORT || 4000);
-    const server = app.listen(port, () => console.log('API listening on ' + port + ' (MySQL)'));
+    const server = app.listen(port, process.env.NODE_ENV === 'test' ? '127.0.0.1' : undefined, () => console.log('API listening on ' + port + ' (MySQL)'));
     let closing = false;
     const stop = () => {
       if (closing) return;

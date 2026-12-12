@@ -235,6 +235,43 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         );
         updates.push('تعديل الاسم والمرجع');
       }
+      if (b.initial_reading !== undefined || b.opening_due !== undefined) {
+        managers(req.user);
+        const reading = b.initial_reading ?? Number(f.initial_reading),
+          due = b.opening_due ?? Number(f.opening_due);
+        if (!validReading(reading) || (d === 'services' && reading !== 0) || !(due === 0 || validAmount(due)))
+          fail(400, 'رصيد أو قراءة غير صحيحة');
+        const first = await q.get(
+          `SELECT c.*,p.status,p.rate FROM building_charges c JOIN building_periods p ON p.id=c.period_id
+          WHERE c.family_id=? AND p.department=? ORDER BY p.starts LIMIT 1 FOR UPDATE`,
+          [id, d]
+        );
+        if (first) editable(first, req.user);
+        if (first && d !== 'services' && reading !== Number(f.initial_reading)) {
+          const total =
+            first.current_reading === null ? '0.00' : amount(reading, Number(first.current_reading), first.rate);
+          await q.run('UPDATE building_charges SET previous_reading=?,amount=? WHERE id=?', [
+            reading,
+            total,
+            first.id,
+          ]);
+        }
+        await q.run(
+          'UPDATE building_subscriptions SET initial_reading=?,opening_due=? WHERE family_id=? AND department=?',
+          [reading, due, id, d]
+        );
+        await verify(q, d, id);
+        updates.push(
+          'تعديل القراءة الافتتاحية من ' +
+            f.initial_reading +
+            ' إلى ' +
+            reading +
+            ' والمستحق من ' +
+            f.opening_due +
+            ' إلى ' +
+            due
+        );
+      }
       if (!updates.length) fail(400, 'لا توجد بيانات');
       await log(req.user.id, 'building_family', labels[d] + ' #' + id + ' ' + updates.join('، '), q);
     });
