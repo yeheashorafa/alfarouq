@@ -225,6 +225,7 @@ route(admin, 'patch', '/transactions/:id', async (req, res) => {
   await db.transaction(async q => {
     const old = await q.get('SELECT * FROM transactions WHERE id=? FOR UPDATE',[id]);
     if (!old) throw new HttpError(404,'الحركة غير موجودة');
+    if (await q.get('SELECT id FROM building_transfers WHERE transaction_id=?',[id])) throw new HttpError(409,'حركة تسليم معتمدة لا تعدل مباشرة');
     if (old.status !== 'active') throw new HttpError(409,'لا يمكن تعديل حركة ملغاة');
     const payer = await q.get('SELECT id,name FROM payers WHERE id=?',[fields.payer_id]);
     if (!payer) throw new HttpError(400,'اختر مسؤول الدفع');
@@ -243,6 +244,7 @@ route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
   await db.transaction(async q => {
     const t = await q.get('SELECT * FROM transactions WHERE id=? FOR UPDATE', [Number(req.params.id)]);
     if (!t) throw new HttpError(404, 'الحركة غير موجودة');
+    if (await q.get('SELECT id FROM building_transfers WHERE transaction_id=?',[t.id])) throw new HttpError(409,'حركة تسليم معتمدة لا تلغى مباشرة');
     if (t.status === 'cancelled') throw new HttpError(400, 'الحركة ملغاة مسبقًا');
     await q.run("UPDATE transactions SET status='cancelled',cancel_reason=? WHERE id=?", [reason.trim(), t.id]);
     await log(req.user.id, 'cancel', 'أُلغيت حركة ' + fmt(t.amount) + ' ₪ (' + (t.note || t.category) + ') — السبب: ' + reason.trim(), q);
@@ -268,8 +270,9 @@ route(admin, 'post', '/users', adminOnly, async (req, res) => {
 route(admin, 'patch', '/users/:id', adminOnly, async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const id = Number(req.params.id);
-  const { active, password } = req.body || {};
-  if (active === undefined && password === undefined) return bad(res, 'لا توجد بيانات للتحديث');
+  const { active, password, role } = req.body || {};
+  if (role !== undefined && (!['admin','editor','finance','water_internal','water_external','services'].includes(role) || id === req.user.id)) return bad(res,'صلاحية غير صحيحة');
+  if (active === undefined && password === undefined && role === undefined) return bad(res, 'لا توجد بيانات للتحديث');
   if (active !== undefined && typeof active !== 'boolean') return bad(res, 'حالة المستخدم غير صحيحة');
   if (password !== undefined && !validPassword(password)) return bad(res, 'كلمة المرور غير صالحة');
   if (active === false && id === req.user.id) return bad(res, 'لا يمكنك تعطيل حسابك');
@@ -280,6 +283,10 @@ route(admin, 'patch', '/users/:id', adminOnly, async (req, res) => {
     if (typeof active === 'boolean' && Number(active) !== user.active) {
       await q.run('UPDATE users SET active=?,session_version=session_version+1 WHERE id=?', [Number(active), id]);
       await log(req.user.id, 'user', (active ? 'فُعّل' : 'عُطّل') + ' حساب المستخدم: ' + user.name, q);
+    }
+    if (role !== undefined) {
+      await q.run('UPDATE users SET role=?,session_version=session_version+1 WHERE id=?',[role,id]);
+      await log(req.user.id,'user','تعديل صلاحية '+user.name,q);
     }
     if (hash) {
       await q.run('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', [hash, id]);
@@ -320,6 +327,7 @@ route(admin, 'get', '/backup', adminOnly, async (req, res) => {
   res.attachment('alfarouq-' + new Date().toISOString().slice(0,10) + '.json').json(snapshot);
 });
 app.use('/api/admin', admin);
+app.use('/api/building', require('./building')({auth,safe,HttpError,log}));
 async function health(req, res) {
   let connected = false;
   try {
