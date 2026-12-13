@@ -40,7 +40,8 @@ test('mobile touch: enter an open meter reading manually, settle and verify afte
   await expect(card.getByLabel('القراءة الحالية')).toHaveValue('127.500');
   await card.getByRole('button', { name: 'سداد الدين' }).tap();
   await page.getByRole('button', { name: /سداد الكل/ }).tap();
-  await expect(card.locator('.pay-button')).toBeDisabled();
+  await expect(card.locator('.pay-button')).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.locator('.unpaid-button')).toBeEnabled();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
   await expect(card.locator('.pay-button')).toHaveText('دفع');

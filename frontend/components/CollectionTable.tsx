@@ -174,6 +174,7 @@ type Props = {
   post: Post;
   error: string;
   onDraft?: (v: boolean) => void;
+  familyActions: (id: number) => React.ReactNode;
   picker: React.ReactNode;
   add: React.ReactNode;
   exports: React.ReactNode;
@@ -198,6 +199,7 @@ export function PeriodPanel({
   post,
   error,
   onDraft,
+  familyActions,
   picker,
   add,
   exports,
@@ -207,6 +209,7 @@ export function PeriodPanel({
     [filter, select] = useState(''),
     [correct, allow] = useState(false);
   const [paying, pay] = useState<Charge | null>(null);
+  const [undoing, undo] = useState<Charge | null>(null);
   const [drafts, edit] = useState<Record<number, string>>({});
   const open = p.status === 'open',
     editable = open || (admin && correct);
@@ -329,7 +332,9 @@ export function PeriodPanel({
             <FamilyRow
               key={r.id}
               {...{ r, p, services, editable, busy: busy || changingPrice, manager, run, post }}
+              familyActions={familyActions}
               pay={() => pay(r)}
+              undo={() => undo(r)}
               current={drafts[r.id] ?? r.current_reading ?? ''}
               update={(value) =>
                 edit((prev) => {
@@ -382,6 +387,7 @@ export function PeriodPanel({
         )}
       </section>
       {paying && <PayDialog row={paying} busy={busy} post={post} close={() => pay(null)} error={error} />}
+      {undoing && <UnpaidDialog row={undoing} run={run} busy={busy} close={() => undo(null)} error={error}/>}
       <div className="sheet-foot">
         {exports}
         {(open || (admin && last)) && (
@@ -418,17 +424,22 @@ function FamilyRow({
   run,
   post,
   pay,
+  undo,
+  familyActions,
   current,
   update,
-}: Pick<Props, 'services' | 'busy' | 'manager' | 'run' | 'post'> & {
+}: Pick<Props, 'services' | 'busy' | 'manager' | 'run' | 'post' | 'familyActions'> & {
   r: Charge;
   p: Period;
   editable: boolean;
   pay: () => void;
+  undo: () => void;
   current: string;
   update: (v: string) => void;
 }) {
   const [more, toggle] = useState(false);
+  const [hint, setHint] = useState('');
+  useEffect(() => setHint(''), [r.paid, r.remaining, current]);
   const dirty = !services && current !== (r.current_reading ?? '');
   const usage = Math.round(Number(current) * 1000) - Math.round(Number(r.previous_reading) * 1000);
   const valid =
@@ -444,6 +455,18 @@ function FamilyRow({
     past = Number(r.previous_remaining),
     paid = settled(r);
   const canPay = editable && !dirty && due > 0;
+  const partial = !paid && Number(r.paid) > 0;
+  const choosePaid = () => {
+    if (!canPay) {
+      setHint(paid ? 'الدفعة مسجّلة' : missing(r) ? 'أدخل القراءة أولًا' : 'لا يوجد مبلغ مستحق');
+      return;
+    }
+    if (past || due > 1e7) return pay();
+    void post(path(r) + '/payment', {
+      allocation: 'full', amount: due, expected_remaining: r.remaining,
+      expected_previous: r.previous_remaining,
+    }, 'تم تسجيل الدفعة');
+  };
   const save = async (note: string) => {
     const ok = await run(() =>
       api(path(r), {
@@ -529,40 +552,21 @@ function FamilyRow({
           <bdi>{!services && !valid ? '—' : money(amount)}</bdi>
         </td>
         <td className="row-payment">
-          <button
-            className={'pay-button ' + (paid ? 'done' : !due && !missing(r) ? 'none' : 'due')}
-            title={
-              canPay ? (past ? 'اختيار المبلغ' : 'تسجيل دفع ' + money(due)) : dirty ? 'احفظ القراءة أولًا' : ''
-            }
-            disabled={!canPay || busy}
-            onClick={() => {
-              if (past || due > 1e7) pay();
-              else
-                void post(
-                  path(r) + '/payment',
-                  {
-                    allocation: 'full',
-                    amount: due,
-                    expected_remaining: r.remaining,
-                    expected_previous: r.previous_remaining,
-                  },
-                  'تم تسجيل الدفعة'
-                );
-            }}
-          >
-            {paid ? (
-              <>
-                <Check size={15} aria-hidden />
-                دفع
-              </>
-            ) : !due && !missing(r) ? (
-              'لا مستحق'
-            ) : Number(r.paid) > 0 ? (
-              'دفع جزئي'
-            ) : (
-              'لم يدفع'
-            )}
-          </button>
+          <div className="payment-choice" role="group" aria-label={'الدفع لعائلة ' + r.family_name}>
+            <button type="button" className={'pay-button' + (paid ? ' done' : '')}
+              aria-pressed={paid} disabled={!editable || dirty || busy} onClick={choosePaid}>
+              {paid && <Check size={14} aria-hidden />}دفع
+            </button>
+            <button type="button" className="unpaid-button"
+              aria-pressed={!paid && !partial && (due > 0 || missing(r))}
+              disabled={!editable || dirty || busy}
+              onClick={() => Number(r.paid) > 0 ? undo() : setHint('لا توجد دفعة مسجّلة')}>
+              لم يدفع
+            </button>
+          </div>
+          {partial && <small className="part-paid">دفع جزئي · {money(Number(r.paid))}</small>}
+          {!paid && !due && !missing(r) && <small>لا مستحق</small>}
+          {hint && <small className="muted" aria-live="polite">{hint}</small>}
           {canPay && (paid || missing(r)) && (
             <button className="text-action pay-link" disabled={busy} onClick={pay}>
               سداد الدين
@@ -573,6 +577,7 @@ function FamilyRow({
       {more && (
         <tr>
           <td colSpan={services ? 3 : 7} className="entry-extra">
+            {familyActions(r.family_id)}
             <div className="period-context">
               <span>السابق {money(Number(r.previous_due))}</span>
               <span>المدفوع {money(Number(r.paid))}</span>
@@ -662,6 +667,37 @@ function FamilyRow({
         </tr>
       )}
     </tbody>
+  );
+}
+
+function UnpaidDialog({ row, busy, run, close, error }: Pick<Props,'busy'|'run'|'error'> & {
+  row: Charge; close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [attempted, attempt] = useState(false);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  const submit = async () => {
+    attempt(true);
+    if (await run(() => api(path(row) + '/unpaid', {
+      body: { confirm: true, last_payment_id: row.last_payment_id, expected_paid: row.paid },
+    }), 'تم إلغاء دفعات هذا الكشف')) close();
+  };
+  return (
+    <dialog className="pay-dialog family-dialog" ref={ref} aria-labelledby="unpaid-title"
+      onCancel={e => {e.preventDefault(); if (!busy) close();}}>
+      <h3 id="unpaid-title">تغيير الحالة إلى «لم يدفع»؟</h3>
+      <p>{row.family_name} {row.reference_code}</p>
+      <p>سيتم إلغاء دفعات العائلة في هذا الكشف فقط، ومجموعها <strong>{money(Number(row.paid))}</strong>.</p>
+      {attempted && error && <p className="alert err" role="alert">{error}</p>}
+      <div className="actions">
+        <button className="btn ghost" type="button" disabled={busy} onClick={close}>تراجع</button>
+        <button className="btn confirm-remove" type="button" disabled={busy} onClick={submit}>تأكيد الإلغاء</button>
+      </div>
+    </dialog>
   );
 }
 

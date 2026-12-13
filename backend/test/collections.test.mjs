@@ -249,3 +249,133 @@ test('water meter repricing, scoped exports, exact filter dates and all-departme
   const financial = readSheet(await request(admin, scope + '&format=xlsx'));
   assert.ok(financial.some((r) => r.values.includes('الصافي') && r.values.includes('54.5')));
 });
+
+async function lookup(role, family) {
+  const [{ id }] = (await request(role, root + role + '/periods')).periods;
+  return (await period(role, id)).rows.find(row => row.family_id === family);
+}
+const chargePath = c => root + 'period/' + c.period_id + '/charge/' + c.id;
+const paymentState = c => ({confirm:true, expected_paid:c.paid, last_payment_id:c.last_payment_id});
+
+test('collector can unpay and repay without duplicate cash, losing prior debt or undoing a newer payment', async () => {
+  const url = root + service + '/families';
+  const { id } = await request(service, url, {name:'تجربة اختيار الدفع', opening_due:10}, 201);
+  const row = () => lookup(service,id);
+  const path = chargePath(await row());
+  const before = (await request(service, root + service + '/transfers')).collected;
+  const pay = (amount,allocation='oldest') => request(service,path+'/payment',{amount,allocation,request_id:randomUUID()});
+  await pay(5);
+  const partial = paymentState(await row());
+  await pay(55,'current');
+  const full = paymentState(await row());
+  await request(service, path+'/unpaid', partial, 409);
+  await request(service, path+'/unpaid', {...full,confirm:false}, 400);
+  await request(water, path+'/unpaid', full, 403);
+  await request(service, path+'/unpaid', full);
+  const reset = await row();
+  assert.deepEqual([reset.paid,reset.previous_remaining,reset.remaining,reset.last_payment_id],
+    ['0.00','10.00','65.00',null]);
+  assert.equal((await request(service, root + service + '/transfers')).collected, before);
+  const history = await request(service,url+'/'+id+'/statement');
+  assert.equal(history.payments.length,2);
+  assert.ok(history.payments.every(x=>x.reversal));
+  await pay(60);
+  await request(service, path+'/unpaid', full, 409);
+  assert.equal((await row()).paid,'60.00');
+  const state = paymentState(await row());
+  const concurrent = await Promise.all([1, 2].map(async () => {
+    const response = await fetch(base + path + '/unpaid', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: sessions[service] },
+      body: JSON.stringify(state),
+    });
+    await response.json();
+    return response.status;
+  }));
+  assert.deepEqual(concurrent.sort(), [200, 409]);
+  const next=await request(service,url+'/'+id+'/statement');
+  assert.equal(next.paid,'0.00');
+  assert.equal(next.payments.filter(x=>x.reversal).length,3);
+  await pay(65,'full');
+  assert.equal((await row()).remaining,'0.00');
+  assert.equal((await request(service, root + service + '/transfers')).collected, before+65);
+});
+
+test('family editor saves both meter readings, note, name, reference and opening amount atomically', async () => {
+  const url = root + water + '/families';
+  const {id} = await request(water,url,{name:'عداد الاختبار',initial_reading:15},201);
+  const first = await lookup(water,id);
+  await patch(water,chargePath(first),{current_reading:17,note:'قديم'});
+  const row = await lookup(water,id);
+  const changes = {
+    name:'تعديل العائلة', reference_code:'W-09', initial_reading:90, opening_due:3,
+    current:{id:row.id,expected_reading:row.current_reading, expected_previous:row.previous_reading,
+      expected_note:row.note, expected_rate:row.rate, current_reading:92.5, note:'تصحيح'}
+  };
+  await patch(service,url+'/'+id,changes,403);
+  await patch(water,url+'/'+id,{...changes,current:{...changes.current,current_reading:89}},400);
+  assert.equal((await lookup(water,id)).family_name,'عداد الاختبار');
+  await patch(water,url+'/'+id,changes);
+  const updated=await lookup(water,id);
+  assert.deepEqual([updated.family_name,updated.reference_code,updated.previous_reading,updated.current_reading,
+    updated.note,updated.amount,updated.remaining],['تعديل العائلة','W-09','90.000','92.500','تصحيح','10.00','13.00']);
+  await patch(water,url+'/'+id,changes,409);
+  await patch(water,url+'/'+id,{opening_due:10, expected:{name:'تجربة'}},409);
+  await patch(water,url+'/'+id,{current:{...changes.current,id:updated.id+10000}},404);
+});
+
+test('deletion requires a fresh preview and confirmation, respects scope and leaves unrelated accounts intact', async () => {
+  const url = root + service + '/families';
+  const meters = root + water + '/families';
+  const name='عائلة مشتركة تجريبية', reference_code='T-99';
+  const {id}=await request(service,url,{name,reference_code},201);
+  const path = url+'/'+id, body = version => ({name,reference_code,version,confirm:true});
+  await request(water,meters,{family_id:id,initial_reading:9},201);
+  await request(water,path+'/removal',undefined,403);
+  await request(service,path+'/removal?scope=all',undefined,403);
+  const preview=await request(service,path+'/removal');
+  assert.equal(preview.sections.length,1);
+  await request(service,path,{},400,'DELETE');
+  await request(finance,path+'?scope=all',body(preview.version),403,'DELETE');
+  const c=await lookup(service,id);
+  await request(service,chargePath(c)+'/payment',{amount:10,request_id:randomUUID()});
+  await request(service,path,body(preview.version),409,'DELETE');
+  await request(service,chargePath(c)+'/unpaid',paymentState(await lookup(service,id)));
+  await request(admin,chargePath(c)+'/adjustment',{amount:-3,reason:'تخفيض',request_id:randomUUID()});
+  await request(service,chargePath(c)+'/payment',{amount:12,request_id:randomUUID()});
+  const fresh=await request(service,path+'/removal');
+  const before=await request(service,root+service+'/transfers');
+  await request(service,path,body(fresh.version),200,'DELETE');
+  assert.equal((await request(service,root+service+'/transfers')).collected,before.collected-12);
+  assert.equal(await lookup(service,id),undefined);
+  assert.equal((await lookup(water,id)).previous_reading,'9.000');
+  await request(service,path+'/statement',undefined,404);
+  await request(service,url,{family_id:id},201);
+  const both=await request(admin,path+'/removal?scope=all');
+  assert.equal(both.sections.length,2);
+  await request(admin,path+'?scope=all',body(both.version),200,'DELETE');
+  assert.equal(await lookup(water,id),undefined);
+  assert.equal(await db.get('SELECT id FROM building_families WHERE id=?',[id]),undefined);
+  assert.equal((await db.get('SELECT COUNT(*) n FROM building_payments WHERE charge_id=?',[c.id])).n,0);
+  assert.equal((await db.get('SELECT COUNT(*) n FROM building_adjustments WHERE charge_id=?',[c.id])).n,0);
+  assert.ok(await db.get("SELECT id FROM audit_log WHERE action='building_family' AND details LIKE ?",['%'+name+'%']));
+  const again=await request(service,url,{name,reference_code},201);
+  assert.notEqual(again.id,id);
+});
+
+test('a handover prevents removing its cash by either action, including through the all-sections route', async () => {
+  const url=root+water;
+  const name='حماية التسليم';
+  const {id}=await request(water,url+'/families',{name},201);
+  const c=await lookup(water,id);
+  await patch(water,chargePath(c),{current_reading:3,note:''});
+  await request(water,chargePath(c)+'/payment',{amount:12,request_id:randomUUID()});
+  const funds=await request(water,url+'/transfers');
+  await request(water,url+'/transfers',{amount:funds.available, request_id:randomUUID()},201);
+  await request(water,chargePath(c)+'/unpaid',paymentState(await lookup(water,id)),409);
+  const path=url+'/families/'+id;
+  const preview=await request(admin,path+'/removal?scope=all');
+  assert.match(preview.blocked,/محجوز/);
+  await request(admin,path+'?scope=all',{name,reference_code:'',version:preview.version,confirm:true},409,'DELETE');
+  assert.equal((await lookup(water,id)).paid,'12.00');
+});

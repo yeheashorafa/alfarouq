@@ -18,7 +18,7 @@ import {
   type Run,
 } from '@/lib/operations';
 import { CashTotals, Handover } from './BuildingSummary';
-import BuildingFamilies, { AddFamily } from './BuildingFamilies';
+import BuildingFamilies, { AddFamily, FamilyDialog, type FamilyAction } from './BuildingFamilies';
 import { ReportExports } from './ReportExports';
 import { PeriodPanel, PriceFields, SheetHeader, SheetStats } from './CollectionTable';
 import { ArrowRight, Plus, RotateCw, Droplets, Building2, ChevronDown } from 'lucide-react';
@@ -41,6 +41,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     [adding, setAdding] = useState(false),
     [data, setData] = useState<Bundle | null>(null),
     [busy, setBusy] = useState(false);
+  const [task, setTask] = useState<FamilyAction | null>(null);
   const [msg, setMsg] = useState(''),
     [error, setError] = useState('');
   const [hasDraft, setDraft] = useState(false);
@@ -111,6 +112,23 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     setMsg('');
     setError('');
   };
+  function familyActions(id: number) {
+    const family = data?.families.find(f => f.id === id);
+    if (!family) return null;
+    const start = (mode: FamilyAction['mode']) => {
+      setMsg('');
+      setError('');
+      setTask({ mode, family });
+    };
+    return (
+      <div className="actions family-actions">
+        <button type="button" className="btn sm ghost" disabled={busy || hasDraft}
+          onClick={() => start('edit')}>تعديل البيانات</button>
+        <button type="button" className="btn sm ghost remove-family" disabled={busy || hasDraft}
+          onClick={() => start('remove')}>حذف العائلة</button>
+      </div>
+    );
+  }
   const add = (
     <button
       type="button"
@@ -209,6 +227,13 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       {!data && !error && <p role="status">جارٍ التحميل…</p>}
       {data && (
         <>
+          {task && (
+            <FamilyDialog {...task} department={d} admin={admin} manager={manager} run={run}
+              busy={busy} error={error} close={() => setTask(null)}
+              row={detail?.rows.find(r => r.family_id === task.family.id)}
+              period={period}
+            />
+          )}
           {adding && (
             <AddFamily
               department={d}
@@ -228,6 +253,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   last={last}
                   busy={busy || hasDraft}
                   families={data.families}
+                  familyActions={familyActions}
                   add={add}
                   submit={(body) =>
                     run(
@@ -252,6 +278,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   run={run}
                   post={post}
                   error={error}
+                  familyActions={familyActions}
                   onDraft={setDraft}
                   picker={picker}
                   add={period?.status === 'open' ? add : null}
@@ -270,6 +297,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
             <>
               <div>{add}</div>
               <BuildingFamilies
+                familyActions={familyActions}
                 department={d}
                 families={data.families}
                 admin={admin}
@@ -348,6 +376,7 @@ function NewPeriod({
   last,
   busy,
   families,
+  familyActions,
   add,
   submit,
 }: {
@@ -355,6 +384,7 @@ function NewPeriod({
   last?: Period;
   busy: boolean;
   families: Family[];
+  familyActions: (id: number) => React.ReactNode;
   add: React.ReactNode;
   submit: (body: object) => Promise<boolean>;
 }) {
@@ -404,7 +434,10 @@ function NewPeriod({
                 {included.map((f) => (
                   <tr key={f.id} className="entry-main">
                     <th className="family-name" scope="row">
-                      {f.name} <small>{f.reference_code}</small>
+                      <details className="family-tools">
+                        <summary>{f.name} <small>{f.reference_code}</small></summary>
+                        {familyActions(f.id)}
+                      </details>
                     </th>
                     {!services && (
                       <>

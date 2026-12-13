@@ -53,6 +53,13 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     if (!row) fail(404, 'القسم غير موجود');
     return row;
   }
+  // Shared internal families always use the same lock order across both sections.
+  async function lockFamily(q, d, user, shared) {
+    check(user, d);
+    const scope = shared && d !== 'water_external' ? ['services', 'water_internal'] : [d];
+    for (const code of scope) await lock(q, code, user);
+    return scope;
+  }
   async function period(q, id, u, write = false) {
     const record = await q.get('SELECT * FROM building_periods WHERE id=?', [checkId(id)]);
     if (!record) fail(404, 'الفترة غير موجودة');
@@ -97,8 +104,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       current = c.current_reading;
     if (p.department !== 'services') {
       current = b.current_reading;
-      total = amount(c.previous_reading, current, p.rate);
-      if (Number(c.current_reading) !== current || c.current_reading === null) {
+      const noteOnly = current === null && c.current_reading === null;
+      if (!noteOnly) total = amount(c.previous_reading, current, p.rate);
+      if (!noteOnly && (Number(c.current_reading) !== current || c.current_reading === null)) {
         const next = await q.get(
           `SELECT c.*,p.rate FROM building_charges c JOIN building_periods p ON p.id=c.period_id
      WHERE c.family_id=? AND p.department=? AND p.starts>? ORDER BY p.starts LIMIT 1 FOR UPDATE`,
@@ -212,13 +220,33 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       id = checkId(req.params.id),
       b = req.body || {};
     await db.write(async (q) => {
-      await lock(q, d, req.user);
+      const identity = b.name !== undefined || b.reference_code !== undefined;
+      await lockFamily(q, d, req.user, identity && manager(req.user));
       const f = await q.get(
-        'SELECT * FROM building_subscriptions WHERE family_id=? AND department=? FOR UPDATE',
+        `SELECT s.*,f.name,f.reference_code FROM building_subscriptions s
+         JOIN building_families f ON f.id=s.family_id WHERE s.family_id=? AND s.department=? FOR UPDATE`,
         [id, d]
       );
       if (!f) fail(404, 'الاشتراك غير موجود');
+      if (b.expected && ['name','reference_code','opening_due','initial_reading','active'].some(k => f[k] !== b.expected[k]))
+        fail(409, 'تغيّرت بيانات العائلة. حدّث الجدول وحاول مرة أخرى.');
       const updates = [];
+      // Allow a simultaneous correction of the starting and ending meter readings.
+      let current;
+      if (b.current !== undefined) {
+        const x = b.current || {};
+        const row = await q.get(
+          `SELECT c.*,p.status,p.rate,p.department,p.starts FROM building_charges c
+           JOIN building_periods p ON p.id=c.period_id
+           WHERE c.id=? AND c.family_id=? AND p.department=? FOR UPDATE`, [checkId(x.id),id,d]
+        );
+        if (!row) fail(404, 'السجل غير موجود');
+        editable(row, req.user);
+        if (x.expected_reading !== row.current_reading || x.expected_note !== row.note ||
+            x.expected_previous !== row.previous_reading || x.expected_rate !== row.rate)
+          fail(409, 'تغيّر الكشف. حدّث الجدول وحاول مرة أخرى.');
+        current = row;
+      }
       if (b.active !== undefined) {
         if (typeof b.active !== 'boolean') fail(400, 'حالة غير صحيحة');
         await q.run('UPDATE building_subscriptions SET active=? WHERE family_id=? AND department=?', [
@@ -228,21 +256,27 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         ]);
         updates.push(b.active ? 'تفعيل' : 'إيقاف');
       }
-      if (b.name !== undefined || b.reference_code !== undefined) {
-        managers(req.user);
+      if (identity) {
+        if (!manager(req.user) && await q.get(
+          'SELECT family_id FROM building_subscriptions WHERE family_id=? AND department<>? LIMIT 1', [id,d]
+        )) fail(403, 'الاسم ورقم الشقة مشتركان بين قسمين. يمكن للمدير أو المالي تعديلهما.');
         const name = trim(b.name),
           ref = trim(b.reference_code);
         if (!name || name.length > 120 || typeof b.reference_code !== 'string' || ref.length > 60)
           fail(400, 'بيانات العائلة غير صحيحة');
-        await q.run('UPDATE building_families SET name=?,reference_code=? WHERE id=?', [name, ref, id]);
+        try {
+          await q.run('UPDATE building_families SET name=?,reference_code=? WHERE id=?', [name, ref, id]);
+        } catch (e) {
+          if (e.code === 'ER_DUP_ENTRY') fail(409, 'توجد عائلة بهذا الاسم ورقم الشقة.');
+          throw e;
+        }
         await q.run(
           "UPDATE building_charges c JOIN building_periods p ON p.id=c.period_id SET c.family_name=? WHERE c.family_id=? AND p.status='open'",
           [name, id]
         );
-        updates.push('تعديل الاسم والمرجع');
+        updates.push('تغيير الاسم ورقم الشقة من ' + f.name + ' ' + f.reference_code + ' إلى ' + name + ' ' + ref);
       }
       if (b.initial_reading !== undefined || b.opening_due !== undefined) {
-        managers(req.user);
         const reading = b.initial_reading ?? Number(f.initial_reading),
           due = b.opening_due ?? Number(f.opening_due);
         if (!validReading(reading) || (d === 'services' && reading !== 0) || !(due === 0 || validAmount(due)))
@@ -254,10 +288,11 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         );
         if (first) editable(first, req.user);
         if (first && d !== 'services' && reading !== Number(f.initial_reading)) {
-          const total =
-            first.current_reading === null
-              ? '0.00'
-              : amount(reading, Number(first.current_reading), first.rate);
+          const updatingFirst = current?.id === first.id;
+          if (updatingFirst) current.previous_reading = reading;
+          const total = updatingFirst || first.current_reading === null
+            ? '0.00'
+            : amount(reading, Number(first.current_reading), first.rate);
           await q.run('UPDATE building_charges SET previous_reading=?,amount=? WHERE id=?', [
             reading,
             total,
@@ -268,7 +303,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
           'UPDATE building_subscriptions SET initial_reading=?,opening_due=? WHERE family_id=? AND department=?',
           [reading, due, id, d]
         );
-        await verify(q, d, id);
+        if (!current) await verify(q, d, id);
         updates.push(
           'تعديل القراءة الافتتاحية من ' +
             f.initial_reading +
@@ -280,11 +315,18 @@ module.exports = function ({ auth, safe, HttpError, log }) {
             due
         );
       }
+      if (current) {
+        await changeReading(q, {
+          id: current.period_id, status: current.status, department: d, rate: current.rate, starts: current.starts,
+        }, current, b.current, req.user);
+        updates.push('تعديل بيانات الكشف');
+      }
       if (!updates.length) fail(400, 'لا توجد بيانات');
       await log(req.user.id, 'building_family', labels[d] + ' #' + id + ' ' + updates.join('، '), q);
     });
     res.json({ ok: true });
   });
+  require('./family-removal').registerFamilyRemoval({ route, db, check, checkId, fail, lockFamily, log });
   route('get', '/:department/families/:id/statement', async (req, res) => {
     const d = check(req.user, req.params.department);
     const data = await db.transaction((q) => statement(q, d, checkId(req.params.id)));
@@ -446,6 +488,31 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       );
     });
     res.json({ ok: true });
+  });
+  route('post', '/period/:id/charge/:charge/unpaid', async (req, res) => {
+    const b = req.body || {};
+    if (b.confirm !== true || !validId(b.last_payment_id)) fail(400, 'أكّد إلغاء دفعات الكشف.');
+    await db.write(async q => {
+      const { p, c } = await charge(q, req);
+      const payments = await q.all(
+        `SELECT x.id,x.amount FROM building_payments x
+         LEFT JOIN building_payment_reversals r ON x.id=r.payment_id
+         WHERE x.charge_id=? AND r.payment_id IS NULL ORDER BY x.id`, [c.id]
+      );
+      const paid = payments.reduce((total, x) => total + cents(x.amount), 0);
+      if (!paid || payments.at(-1).id !== Number(b.last_payment_id) || decimal(paid) !== b.expected_paid)
+        fail(409, 'تغيّرت الدفعات. حدّث الكشف وراجع المبلغ.');
+      if (paid > cents((await cash(q, p.department)).available))
+        fail(409, 'المبلغ محجوز أو مسلّم للصندوق. لا يمكن إلغاء الدفعة.');
+      for (const x of payments)
+        await q.run('INSERT INTO building_payment_reversals(payment_id,reason,created_by) VALUES(?,?,?)',
+          [x.id, 'اختيار لم يدفع في جدول التحصيل', req.user.id]);
+      await verify(q, p.department, c.family_id);
+      await log(req.user.id, 'building_reversal',
+        'إلغاء ' + payments.length + ' دفعة بقيمة ' + decimal(paid) + ' ₪ للسجل #' + c.id +
+        ' في ' + labels[p.department] + ' — ' + payments.map(x => x.id).join(','), q);
+    });
+    res.json({ ok:true });
   });
   route('post', '/period/:id/charge/:charge/adjustment', async (req, res) => {
     managers(req.user);
