@@ -387,9 +387,9 @@ test('public summaries contain allowlisted financial entries only and old share 
   assert.deepEqual(data.recent, []);
   assert.equal(data.movements.length, data.count);
   for (const row of data.movements)
-    assert.deepEqual(Object.keys(row).sort(),['amount','category','date','source','type']);
+    assert.deepEqual(Object.keys(row).sort(),['amount','category','date','payer','source','type']);
   assert.ok(data.movements.some(t => t.category === 'أخرى' && t.amount === 950));
-  assert.doesNotMatch(JSON.stringify(data.movements),/تحصيل|اسم محمي|أبو كريم|تسليم .*#/);
+  assert.doesNotMatch(JSON.stringify(data.movements),/تحصيل|اسم محمي|تسليم .*#|بحاجة لمراجعة/);
   assert.deepEqual(data.audit, []);
   assert.doesNotMatch(
     JSON.stringify(data),

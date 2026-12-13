@@ -30,7 +30,7 @@ test('mobile touch: enter an open meter reading manually, settle and verify afte
   await card.getByLabel('القراءة الحالية').fill('127.5');
   await card.getByRole('button', { name: 'حفظ', exact: true }).tap();
   await expect(page.getByRole('status')).toHaveText('تم الحفظ بنجاح');
-  await expect(card).toContainText('2.000');
+  await expect(card.locator('.used-units')).toHaveText('2');
   await card.locator('.pay-button').tap();
   await expect(page.getByRole('dialog')).toContainText('دين سابق');
   await page.getByRole('button', { name: /دفع الحالي فقط/ }).tap();

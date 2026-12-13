@@ -69,4 +69,13 @@ async function splitAccounts(q) {
     if (payer.id !== ids.karim_review) await q.run('DELETE FROM payers WHERE id=?', [payer.id]);
   }
 }
-module.exports = { accounts, classify, splitAccounts };
+// Only these official labels may be included in the shared members' statement.
+const publicNames = new Map(
+  ['أبو آدم الحلاق', 'أبو العز شحادة', 'أبو مصعب صبح'].map((name) => [normalize(name), name])
+);
+function sharedPayer(code, name) {
+  if (code === 'karim_services' || code === 'karim_water') return accounts[code][0];
+  if (code === 'karim_review') return 'غير مصنّف';
+  return publicNames.get(normalize(name)) || 'مسؤول آخر';
+}
+module.exports = { accounts, classify, splitAccounts, sharedPayer };

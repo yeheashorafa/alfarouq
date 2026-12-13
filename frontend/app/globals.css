@@ -176,11 +176,7 @@ background:var(--n9)}
 .building-notice:empty{display:none}
 .building-notice .alert{background-color:#e8f6ed;box-shadow:var(--sh);border:1px solid #bcdcca}
 .building-notice .alert.err{background:#fff1f2;border-color:#edc2c5}
-.building-tabs{display:flex;flex-wrap:wrap;gap:6px;border-block-end:1px solid var(--line);padding-bottom:10px}
-.building-tabs button,.department-link,.back-link{color:var(--n9);display:inline-flex;gap:8px;align-items:center;font:inherit;text-decoration:none}
-.building-tabs button{border:none;padding:9px 16px;min-height:44px;font-size:15px;font-weight:650;border-radius:10px;background:transparent}
-.building-tabs button[aria-pressed=true]{color:white;background:var(--n9)}
-.building-tabs button:not([aria-pressed=true]):hover{background:#e7edf3}
+.department-link,.back-link{color:var(--n9);display:inline-flex;gap:8px;align-items:center;font:inherit;text-decoration:none}
 .back-link{color:var(--sky);font-size:14px;margin-bottom:8px}
 .department-link{width:100%;padding-block:5px;font-weight:700}
 .department-link h3{margin:0;font-size:18px}
@@ -209,8 +205,7 @@ background:var(--n9)}
 .card:has(.tbl){min-width:0}
 .tbl .input{min-width:0}
 @media(max-width:680px){
- .building-tabs,.totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
- .building-tabs button{padding:7px 6px;justify-content:center;font-size:13px;gap:5px}
+ .totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .totals>div{padding:10px}
  .totals>div:last-child:nth-child(odd){grid-column:1/-1}
  .building .period-picker .btn{width:100%}
@@ -232,15 +227,66 @@ background:var(--n9)}
 .export-buttons .btn{min-height:42px;gap:6px}
 .export-buttons .inc{color:var(--inc);background:#f4fbf8;border-color:#c6e4d8}
 .export-buttons .exp{color:var(--exp);background:#fff7f7;border-color:#f0d0d3}
-.price-row{border-top:1px solid var(--line);padding-top:10px;align-items:end}
-.price-row label{flex:0 1 160px}
-.price-row span{padding-block:10px;font-size:14px}
 .building .text-action{font:inherit;font-weight:600;color:var(--sky);border:none;background:none;min-height:34px;padding:2px 0}
 .text-action:hover{text-decoration:underline}
 .collection-register{padding:0;overflow:clip}
+.collection-register input,.collection-register select{background:white;border-color:#bac8d4}
+.collection-register .entry-main>*+*{border-inline-start:1px solid var(--line)}
+.collection-register thead th+th{border-inline-start:1px solid #ffffff30}
+.collection-register .row-amount{font-weight:700;color:var(--n9)}
+.collection-register .prior-reading,.collection-register .row-rate{color:var(--muted)}
+.collection-register .family-entry:focus-within{box-shadow:inset -3px 0 var(--sky)}
+.collection-register .new-reading input:focus{outline-offset:1px}
+.sheet-head h2,.sheet-nav,.sheet-menu summary,.sheet-foot,.sheet-totals,.sheet-pending{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sheet-page{gap:12px}
+.sheet-head .btn,.sheet-menu summary,.sheet-search{min-height:40px;padding:6px 11px}
+.sheet-head h2{color:var(--n9)}
+.sheet-head h2 svg{color:var(--sky)}
+.sheet-menu{position:relative}
+.sheet-menu summary{background:white;border:1px solid var(--line);border-radius:10px;list-style:none;font-size:14px;font-weight:600}
+.sheet-menu summary::-webkit-details-marker{display:none}
+.sheet-menu[open]>div{position:absolute;top:calc(100% + 5px);inset-inline-end:0;z-index:4;background:white;border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 8px 22px #132c4b1a;min-width:166px}
+.sheet-menu button{width:100%;display:block;text-align:start;padding:10px;border:0;border-radius:8px;color:var(--n9);font:inherit;font-size:15px;background:transparent}
+.sheet-menu button:hover,.sheet-menu button:focus-visible{background:#eff5fb}
+.sheet-stats{display:grid;padding:14px 0;grid-template-columns:1fr 1fr 1fr 1.4fr 1.6fr;color:var(--n9)}
+.sheet-stats>div{text-align:center;min-width:0;display:grid;gap:2px;padding:0 5px}
+.sheet-stats>div+div{border-inline-start:1px solid var(--line)}
+.sheet-stats span{font-size:14px;font-weight:500}
+.sheet-stats bdi{font-size:clamp(17px,2vw,23px);font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums}
+.sheet-bar,.price-row{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.sheet-bar{padding:12px;background:#f5f8fb}
+.sheet-bar label{font-weight:600;color:var(--n9)}
+.sheet-bar .input{margin-top:3px;min-width:0;min-height:42px;padding:6px 9px;border-radius:8px;font-size:15px;font-weight:500}
+.sheet-bar .sheet-date{flex:0 1 250px}
+.sheet-bar label:not(.sheet-date){flex:0 1 123px}
+.sheet-bar .input[type=number]{direction:ltr;text-align:center}
+.sheet-bar .btn{padding:7px 13px;font-size:14px;border-radius:8px}
+.sheet-bar .add-trigger{margin-inline-start:auto}
+.price-row{flex:1 1 230px}
+.sheet-start{text-align:center;color:var(--muted);padding:18px;margin:0}
+.sheet-foot{justify-content:space-between}
+.sheet-totals,.sheet-pending{padding:10px 16px;gap:6px 20px;font-size:14px;background:#f6f9fc}
+.sheet-totals bdi{font-weight:700}
+.sheet-pending{background:#fff6dc;color:#724411;justify-content:space-between}
+.admin-correct{margin:8px 14px}
+.add-family form{margin-top:12px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.add-family summary{font-size:14px;color:var(--sky);font-weight:600}
+.add-family details label{margin-top:10px}
+.add-family .actions button{flex:1}
+.movement-main{display:grid;grid-template-columns:1.2fr 1fr 1.5fr;gap:10px;margin:10px 0}
+.movement-main>label{min-width:0}
+.movement-note{display:block;color:var(--muted)}
+.movements summary{font-size:14px}
+.movement-table{font-variant-numeric:tabular-nums;width:100%;border-collapse:collapse;font-size:14px}
+.movement-table td,.movement-table th{padding:10px 8px;text-align:start;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.movement-table td:last-child,.movement-table th:last-child{text-align:end}
+.movement-table tbody tr:hover{background:#f3f7fb}
+.movement-table thead{background:#f6f8fb}
+.movement-table tbody tr:nth-child(even){background:#f9fbfc}
+.movement-table td:last-child{font-weight:700}
+.movement-table td:first-child{white-space:nowrap}
 .register-filters{display:grid;grid-template-columns:2fr 1fr;gap:10px;padding:14px}
 .register-filters label{min-width:0}
-.register-hint{display:block;padding:0 12px 8px;line-height:1.5}
 .collection-table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed;font-variant-numeric:tabular-nums}
 .collection-table thead{background:var(--n9);color:white}
 .collection-table th,.collection-table td{text-align:center;padding:10px 6px;vertical-align:middle}
@@ -264,7 +310,8 @@ background:var(--n9)}
 .entry-extra{background:#eef3f9;text-align:start!important;padding:12px!important}
 .entry-extra .period-picker label{flex:1 1 160px;text-align:start}
 .pay-button{border:1px solid transparent;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;gap:4px;font:inherit;font-weight:700;min-height:38px;width:min(100%,105px);padding:4px}
-.pay-button.due{color:#a61b2e;border-color:#efb7bf;background:#fff0f2}
+.pay-button.due{color:#fff;background:#b62539}
+.pay-button.due:disabled{color:#a61b2e;border-color:#efb7bf;background:#fff0f2}
 .pay-button.done{color:white;background:#146b48}
 .pay-button.none{color:var(--muted);background:#e9edf2}
 .row-payment .pay-link{display:block;margin:auto;min-height:26px;font-size:13px;text-decoration:underline}
@@ -279,55 +326,77 @@ background:var(--n9)}
  .collection-table.weekly th,.collection-table.weekly td{padding-inline:4px}
 }
 @media(max-width:740px){
- .building-tabs{display:flex;flex-wrap:nowrap;gap:3px}
- .building-tabs button{flex:1 1 auto;justify-content:center;font-size:13px;gap:4px;padding-inline:4px}
- .building-tabs svg{display:none}
- .building .price-row label{flex:1 1 90px}
- .price-row span{padding:0;font-size:13px;flex-basis:100%}
  .export-buttons{width:100%}
  .export-buttons .btn{flex:1}
- .register-filters{padding:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
- .register-filters .input{font-size:14px;padding:10px 5px}
+ .sheet-head h2 svg{display:none}
+ .sheet-page{gap:10px}
+ .sheet-nav{gap:5px}
+ .sheet-stats{grid-template-columns:repeat(6,minmax(0,1fr));padding:8px 0;row-gap:6px}
+ .sheet-stats>div{grid-column:span 2;gap:0}
+ .sheet-stats>div:nth-child(n+4){grid-column:span 3;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 6px;border-block-start:1px solid var(--line);padding-top:5px}
+ .sheet-stats>div:nth-child(4){border-inline-start:none}
+ .sheet-stats span{font-size:12px}
+ .sheet-stats bdi{font-size:17px}
+ .sheet-bar{padding:9px;gap:8px}
+ .sheet-bar .sheet-date{flex:1 1 145px}
+ .sheet-bar:has(.price-row select) .sheet-date{flex-basis:100%}
+ .sheet-bar .sheet-date select{font-size:15px}
+ .sheet-nav summary{padding-inline:9px}
+ .sheet-bar .rate-currency{display:none}
+ .weekly .family-toggle svg{display:none}
+ .weekly .family-toggle{text-decoration:underline;text-underline-offset:3px;text-decoration-color:#97aabd}
+ .sheet-bar .price-row{flex:1 1 138px;gap:6px}
+ .sheet-bar .price-row:has(select){flex:1 1 50%}
+ .sheet-bar .price-row:has(select) label{flex:1 1 55px}
+ .sheet-bar .price-row .actions{flex-basis:100%}
+ .sheet-bar .price-row:has(.actions){flex-basis:100%}
+ .sheet-bar .price-row label,.sheet-bar>label:not(.sheet-date){flex:1 1 66px}
+ .sheet-bar label{font-size:12px}
+ .building .sheet-bar .input{padding-inline:4px;font-size:14px;min-height:40px}
+ .sheet-bar .add-trigger{margin-inline-start:0;flex:auto}
+ .sheet-bar .btn{min-height:40px;padding:6px 10px}
+ .sheet-bar .btn.sheet-search{min-width:38px;padding-inline:7px}
+ .sheet-bar .add-trigger{padding-inline:8px;gap:2px}
+ .movement-table,.movement-table thead,.movement-table tbody{display:block}
+ .movement-table tr{display:grid;grid-template-columns:40% 31% 29%;border-bottom:1px solid var(--line);padding:7px 0;align-items:center}
+ .movement-table tr>*{min-width:0;border:0;padding:2px 4px;font-size:13px}
+ .movement-table th:is(:first-child,:nth-child(3),:nth-child(5)){display:none}
+ .movement-table td:nth-child(2){grid-area:1/1}
+ .movement-table td:nth-child(4){grid-area:1/2}
+ .movement-table td:nth-child(6){grid-area:1/3}
+ .movement-table td:first-child{grid-area:2/1;color:var(--muted);font-size:12px}
+ .movement-table td:nth-child(5){grid-area:2/2;color:var(--muted);font-size:12px}
+ .movement-table td:nth-child(3){grid-area:2/3;text-align:end}
+ .movement-table .chip{padding:1px 6px;font-size:12px}
+ .sheet-totals{padding:8px 10px;font-size:13px;gap:4px 12px}
+ .sheet-foot>.btn{margin-inline:auto}
+ .register-filters{padding:8px 10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .register-filters .input{font-size:14px;padding:7px 5px}
  .collection-table{font-size:13px}
- .collection-table.monthly th:first-child{width:45%}
+ .collection-table.monthly th:first-child{width:43%}
  .collection-table.monthly th,.collection-table.monthly td{padding:8px 4px}
  .collection-table.monthly .family-name{padding-inline-start:9px}
  .collection-table.weekly,.weekly thead,.weekly tbody,.weekly tr:has(.entry-extra),.weekly .entry-extra{display:block}
- .weekly thead tr,.weekly .entry-main{display:grid;align-items:center;grid-template-columns:1.2fr 1.12fr 1fr 1fr;grid-template-areas:"family current amount payment" "prior prior usage usage"}
- .weekly .entry-main td,.weekly .entry-main th,.weekly thead th{width:auto!important;min-width:0;padding:8px 4px}
- .weekly .family-name,.weekly thead th:first-child{grid-area:family;padding-inline-start:8px}
- .weekly .new-reading,.weekly thead th:nth-child(3){grid-area:current}
- .weekly .row-amount,.weekly thead th:nth-child(6){grid-area:amount}
- .weekly .row-payment,.weekly thead th:last-child{grid-area:payment}
- .weekly .row-rate,.weekly thead th:is(:nth-child(2),:nth-child(4),:nth-child(5)){display:none}
- .weekly .prior-reading,.weekly .used-units{color:var(--muted);padding:0 4px 7px!important;font-size:12px}
- .weekly .prior-reading{grid-area:prior}
+ .weekly thead tr,.weekly .entry-main{display:grid;align-items:center;grid-template-columns:repeat(12,minmax(0,1fr))}
+ .weekly .entry-main td,.weekly .entry-main th,.weekly thead th{width:auto!important;min-width:0;padding:8px 3px}
+ .weekly .family-name,.weekly thead th:first-child{grid-area:1/1/2/4;padding-inline-start:7px}
+ .weekly .new-reading,.weekly thead th:nth-child(3){grid-area:1/4/2/7}
+ .weekly .row-amount,.weekly thead th:nth-child(6){grid-area:1/7/2/10}
+ .weekly .row-payment,.weekly thead th:last-child{grid-area:1/10/2/13}
+ .weekly thead th:is(:nth-child(2),:nth-child(4),:nth-child(5)){display:none}
+ .weekly .entry-main :is(.prior-reading,.used-units,.row-rate){color:var(--muted);padding:0 2px 7px;font-size:11px;border:none}
+ .weekly .prior-reading{grid-area:2/1/3/5}
  .weekly .prior-reading:before{content:"السابقة "}
- .weekly .used-units{grid-area:usage}
+ .weekly .used-units{grid-area:2/5/3/9}
  .weekly .used-units:before{content:"الاستهلاك "}
- .weekly .new-reading .input{padding-inline:1px}
- .pay-button{min-height:40px;font-size:12px}
- .building .entry-extra label{flex-basis:100%}
- .movements .fgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
- .movements .input{padding-inline:5px}
-}
-
-@media(max-width:740px){
- .building:has(.collection-register){gap:10px}
- .building:has(.collection-register) .building-tabs{padding-bottom:4px}
- .building:has(.collection-register) .building-tabs button{min-height:38px}
- .building:has(.collection-register)>.period-picker{gap:6px}
- .collection-summary{padding:10px}
- .collection-summary .head{margin-bottom:6px;font-size:13px}
- .collection-summary .totals{gap:6px}
- .collection-summary .totals>div{gap:0;padding:5px 9px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center}
- .collection-summary .totals span{font-size:12px}
- .collection-summary .totals bdi{font-size:16px}
- .collection-summary .period-context{margin:4px 0;gap:5px 12px;font-size:13px}
- .collection-summary .price-row{padding-top:6px;gap:6px}
- .price-row span{display:none}
- .collection-summary .price-row .input,.register-filters .input{padding-block:7px}
- .entry-main .pay-button{min-height:42px}
+ .weekly .row-rate{grid-area:2/9/3/13}
+ .weekly .row-rate:before{content:"سعر " attr(data-unit) " "}
+ .weekly .new-reading .input{padding-inline:1px;font-size:15px}
  .family-name small{font-size:11px}
- .register-filters{padding:8px 10px}
+ .pay-button{min-height:42px;font-size:13px}
+ .building .entry-extra label{flex-basis:100%}
+ .movements .fgrid,.movement-main{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .movement-main label:last-child{grid-column:1/-1}
+ .movements .input{padding:7px 5px;font-size:14px}
+ .movement-totals{display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:13px}
 }
