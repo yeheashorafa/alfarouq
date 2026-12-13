@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { readFile } from 'node:fs/promises';
 const { readSheet } = require('../../backend/src/xlsx');
+test.use({ actionTimeout: 20000 });
 const usersPrefix = 'v2_' + randomBytes(4).toString('hex') + '_';
 const password = randomBytes(20).toString('hex');
 const admin = process.env.QA_ADMIN_PASSWORD!;
@@ -85,6 +86,14 @@ test.beforeAll(async ({ request }) => {
     expect(result.status()).toBe(201);
   }
 });
+// Keep small, reproducible previews of the isolated test data in the Playwright report.
+async function preview(page: Page, name: string, selector: string) {
+  const target = page.locator(selector);
+  await test
+    .info()
+    .attach(name, { body: await target.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+}
+
 const browserErrors = new WeakMap<Page, string[]>();
 test.afterEach(async ({ page }) => {
   expect(browserErrors.get(page) || []).toEqual([]);
@@ -152,6 +161,7 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   expect(
     firstSheet.some((r: { values: string[] }) => r.values.includes('S-007') && r.values.includes('100'))
   ).toBeTruthy();
+  await preview(page, 'services', '.sheet-page');
   await checkWidths(page, 'services settled invoice');
   await accessibility(page);
   await page.getByText('المزيد', { exact: true }).click();
@@ -197,7 +207,9 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   );
   await expect(page.getByRole('heading', { name: 'آخر الحركات' })).toBeVisible();
   const movements = page.getByRole('table', { name: 'الحركات المالية' });
-  await page.getByLabel('مسؤول الدفع', { exact: true }).selectOption({ label: 'أبو مصعب صبح' });
+  await page
+    .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
+    .selectOption({ label: 'أبو مصعب صبح' });
   await expect(movements).toContainText('أبو مصعب صبح');
   await expect(movements).not.toContainText('غير مصنّف');
   await expect(movements).toContainText('تسليم الخدمات');
@@ -255,6 +267,10 @@ for (const d of ['water_internal', 'water_external']) {
     await saved(page);
     await expect(card).toContainText('6.38 ₪');
     await expect(card).toContainText('2.125');
+    if ((await card.locator('.family-toggle').getAttribute('aria-expanded')) === 'true') {
+      await card.locator('.family-toggle').click();
+    }
+    await preview(page, d + '-mobile', '.sheet-page');
     await partialPayment(page, ref, '2');
     await saved(page, 'تم تسجيل الدفعة');
     await checkWidths(page, d + ' partial payment');
@@ -344,7 +360,9 @@ test('finance moves an entry between accounts without duplicating cash and expor
   const summary = async () => (await page.request.get('/api/admin/summary')).json();
   const initial = await summary();
   await page.goto('/admin/transactions');
-  await page.getByLabel('مسؤول الدفع', { exact: true }).selectOption({ label: 'أبو كريم الشرفا خدمات' });
+  await page
+    .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
+    .selectOption({ label: 'أبو كريم الشرفا خدمات' });
   await page.getByLabel('البند', { exact: true }).selectOption({ label: 'خدمات' });
   await page.getByLabel('المبلغ (₪)').fill('40');
   await page.getByLabel('التاريخ', { exact: true }).fill('2026-08-14');
@@ -382,10 +400,11 @@ test('finance moves an entry between accounts without duplicating cash and expor
   await page.getByLabel('بحث في الحركات').fill('2026-08-14');
   await expect(page.getByRole('table', { name: 'الحركات المالية' })).toContainText('40 ₪');
   await expect(page.locator('body')).not.toContainText(/تجربة تصنيف البند المالي|V2 finance/);
-  const payer = page.getByLabel('مسؤول الدفع', { exact: true });
+  const payer = page.getByRole('combobox', { name: 'مسؤول الدفع', exact: true });
   await payer.selectOption({ label: 'أبو كريم الشرفا مياه' });
   await expect(page.getByRole('table', { name: 'الحركات المالية' })).toContainText('أبو كريم الشرفا مياه');
   await expect(page.locator('.movement-totals')).toContainText('الصافي 40 ₪');
+  await preview(page, 'member-movements', '.movements');
   await button(page, 'مسح الفلاتر').click();
   await payer.selectOption({ label: 'أبو مصعب صبح' });
   await expect(page.getByRole('table', { name: 'الحركات المالية' })).not.toContainText('أبو كريم الشرفا مياه');
@@ -409,7 +428,9 @@ test('review link, card and button disappear after the last classification', asy
   await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا خدمات' })).toBeVisible();
   await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا مياه' })).toBeVisible();
   await expect(page.locator('.payer').filter({ hasText: 'بحاجة لمراجعة' })).toHaveCount(0);
-  await page.getByLabel('مسؤول الدفع', { exact: true }).selectOption({ label: 'أبو كريم الشرفا خدمات' });
+  await page
+    .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
+    .selectOption({ label: 'أبو كريم الشرفا خدمات' });
   await expect(page.locator('.movements table')).toContainText('عملية تجريبية قديمة');
   await expect(page.locator('.movements table')).not.toContainText('أبو كريم الشرفا مياه');
   const after = await (await page.request.get('/api/admin/summary')).json();
