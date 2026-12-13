@@ -1,6 +1,6 @@
 const { createHash } = require('node:crypto');
-const { labels, cents } = require('./accounting');
-const { cash, statement } = require('./ledger');
+const { labels } = require('./accounting');
+const { statement, touchesHandover } = require('./ledger');
 
 // The confirmation must describe exactly the subscriptions and payments being removed.
 // Rebuild the preview inside the write transaction after locking each affected section.
@@ -17,7 +17,9 @@ async function removalPreview(q, id, scope, primary, user, fail) {
     snapshots.push([d, data]);
     if (user.role !== 'admin' && data.rows.some(r => r.status === 'closed'))
       blocked = 'للعائلة كشف مغلق. الحذف متاح للمدير فقط.';
-    if (cents(data.paid) > 0 && cents(data.paid) > cents((await cash(q, d)).available))
+    // Statements list payments newest first. Reversed payments no longer fund a handover.
+    const first = data.payments.findLast(payment => payment.reversal === null);
+    if (first && await touchesHandover(q, d, first.id))
       blocked = 'لا يمكن الحذف لأن جزءًا من المبلغ محجوز أو مسلّم للصندوق.';
     sections.push({
       department: d, count: data.rows.length, paid: data.paid, remaining: data.remaining,

@@ -62,6 +62,26 @@ async function cash(q, d) {
     transfers,
   };
 }
+// Handovers are pooled per department. Reserve active receipts oldest first.
+// With department writes serialized, payment IDs give a stable order even when
+// two receipts have the same timestamp. A later receipt cannot free an older one.
+async function touchesHandover(q, department, firstPaymentId) {
+  const row = await q.get(
+    `SELECT
+       (SELECT COALESCE(SUM(t.amount),0) FROM building_transfers t
+        WHERE t.department=? AND t.status IN ('pending','accepted')) AS committed,
+       COALESCE(SUM(x.amount),0) AS earlier
+     FROM building_payments x
+     JOIN building_charges c ON c.id=x.charge_id
+     JOIN building_periods p ON p.id=c.period_id
+     LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+     WHERE p.department=? AND r.payment_id IS NULL AND x.id<?`,
+    [department, department, firstPaymentId]
+  );
+  // If even one cent of the earliest affected receipt is committed, block the entire action.
+  return cents(row.earlier) < cents(row.committed);
+}
+
 async function statement(q, d, id) {
   const family = await q.get(
     `SELECT f.id,f.name,f.reference_code,s.active,s.initial_reading,s.opening_due FROM building_families f
@@ -95,4 +115,4 @@ async function statement(q, d, id) {
     adjustment: sum('adjustment'),
   };
 }
-module.exports = { ledger, families, cash, statement };
+module.exports = { ledger, families, cash, statement, touchesHandover };

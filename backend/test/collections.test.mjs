@@ -379,3 +379,76 @@ test('a handover prevents removing its cash by either action, including through 
   await request(admin,path+'?scope=all',{name,reference_code:'',version:preview.version,confirm:true},409,'DELETE');
   assert.equal((await lookup(water,id)).paid,'12.00');
 });
+
+test('a later receipt cannot replace a reserved or accepted receipt, even for an administrator', async () => {
+  const url = root + service;
+  const collect = async name => {
+    const { id } = await request(service, url + '/families', { name }, 201);
+    const row = await lookup(service, id);
+    await request(service, chargePath(row) + '/payment', { amount: 55, request_id: randomUUID() });
+    return lookup(service, id);
+  };
+  const funds = () => request(service, url + '/transfers');
+  const reserve = async amount => {
+    await request(service, url + '/transfers', { amount, request_id: randomUUID() }, 201);
+    return root + 'transfer/' + (await funds()).transfers[0].id + '/decision';
+  };
+  const first = await collect('دفعة محجوزة');
+  const second = await collect('دفعة محجوزة جزئيًا');
+  const transfer = await reserve((await funds()).available - 54.99);
+  const later = await collect('دفعة لاحقة');
+  const protect = async row => {
+    const family = url + '/families/' + row.family_id;
+    const preview = await request(admin, family + '/removal');
+    assert.match(preview.blocked, /محجوز/);
+    await request(admin, family, {
+      confirm: true, version: preview.version, name: row.family_name, reference_code: row.reference_code,
+    }, 409, 'DELETE');
+    await request(service, chargePath(row) + '/unpaid', paymentState(row), 409);
+    await request(admin, chargePath(row) + '/payment/' + row.last_payment_id + '/reverse',
+      { reason: 'تصحيح الدفعة' }, 409);
+  };
+  assert.equal((await funds()).available, 109.99);
+  await protect(first);
+  await protect(second);
+  await db.run('UPDATE building_departments SET payer_id=? WHERE code=?', [code.karim_services.id, service]);
+  await request(finance, transfer, { status: 'accepted', date: '2026-04-30' });
+  await protect(first);
+  await protect(second);
+  const hold = await reserve(55);
+  await protect(later);
+  await request(finance, hold, { status: 'rejected', date: '2026-04-30' });
+  const path = url + '/families/' + later.family_id;
+  const preview = await request(service, path + '/removal');
+  assert.equal(preview.blocked, '');
+  await request(service, path, {
+    confirm: true, version: preview.version, name: later.family_name, reference_code: later.reference_code,
+  }, 200, 'DELETE');
+  assert.equal((await funds()).available, 54.99);
+  assert.equal((await lookup(service, second.family_id)).paid, '55.00');
+});
+
+test('switching a later month to unpaid keeps the earlier month and its payment unchanged', async () => {
+  const url = root + service;
+  const { id } = await request(service, url + '/families', { name: 'دفعات شهرين' }, 201);
+  const first = await lookup(service, id);
+  await request(service, chargePath(first) + '/payment', { amount: 25, request_id: randomUUID() });
+  await request(service, root + 'period/' + first.period_id + '/status', { status: 'closed' });
+  const prior = (await period(service, first.period_id)).rows.find(row => row.family_id === id);
+  await request(service, url + '/periods', {
+    starts: '2026-05-01', ends: '2026-05-31', rate: 50,
+  }, 201);
+  const current = await lookup(service, id);
+  assert.equal(current.previous_due, '30.00');
+  const path = chargePath(current);
+  for (const amount of [30, 50])
+    await request(service, path + '/payment', { amount, request_id: randomUUID() });
+  await request(service, path + '/unpaid', paymentState(await lookup(service, id)));
+  const updated = await lookup(service, id);
+  assert.deepEqual([updated.paid, updated.previous_remaining, updated.remaining], ['0.00', '30.00', '80.00']);
+  const after = (await period(service, first.period_id)).rows.find(row => row.family_id === id);
+  assert.deepEqual(after, prior);
+  assert.equal(after.paid, '25.00');
+  const preview = await request(service, url + '/families/' + id + '/removal');
+  assert.match(preview.blocked, /مغلق/);
+});

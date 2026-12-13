@@ -14,7 +14,7 @@ const {
   waterAmount,
   validPeriod,
 } = require('./accounting');
-const { ledger, families, cash, statement } = require('./ledger');
+const { ledger, families, cash, statement, touchesHandover } = require('./ledger');
 const { subscribe, populate, directory, trim, location } = require('./subscriptions');
 
 module.exports = function ({ auth, safe, HttpError, log }) {
@@ -502,7 +502,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       const paid = payments.reduce((total, x) => total + cents(x.amount), 0);
       if (!paid || payments.at(-1).id !== Number(b.last_payment_id) || decimal(paid) !== b.expected_paid)
         fail(409, 'تغيّرت الدفعات. حدّث الكشف وراجع المبلغ.');
-      if (paid > cents((await cash(q, p.department)).available))
+      if (await touchesHandover(q, p.department, payments[0].id))
         fail(409, 'المبلغ محجوز أو مسلّم للصندوق. لا يمكن إلغاء الدفعة.');
       for (const x of payments)
         await q.run('INSERT INTO building_payment_reversals(payment_id,reason,created_by) VALUES(?,?,?)',
@@ -559,7 +559,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         if (old.reason !== note || old.created_by !== req.user.id) fail(409, 'الدفعة معكوسة مسبقًا');
         return;
       }
-      if (cents((await cash(q, p.department)).available) < cents(x.amount))
+      if (await touchesHandover(q, p.department, x.id))
         fail(409, 'المبلغ محجوز أو مسلّم ولا يمكن عكسه');
       await q.run('INSERT INTO building_payment_reversals(payment_id,reason,created_by) VALUES(?,?,?)', [
         id,
