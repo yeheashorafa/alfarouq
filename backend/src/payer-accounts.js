@@ -18,9 +18,9 @@ function classify(category, note, department) {
   if (['water_external', 'water_internal'].includes(department)) return 'karim_water';
   const words = normalize(category + ' ' + (note || ''))
     .split(' ')
-    .map((w) => w.replace(/^[وفب]?ال/, ''));
+    .map((w) => w.replace(/^(?:[وفب]?ال|[وف]?لل)/, ''));
   const water = words.some((w) =>
-    /^(مياه|ميه|مي|ماء|مياهات|مويه|ميا|صهريج|تنكر|تناكر|صهاريج|تحليه|water)$/.test(w.toLowerCase())
+    /^(مياه|ميه|مي|ماء|مويه|ميا|صهريج|تنكر|تناكر|صهاريج|تحليه|water)$/.test(w.toLowerCase())
   );
   const services = words.some((w) =>
     /^(خدمه|خدمات|نظافه|تنظيف|حارس|حراسه|كهرباء|كهربا|درج|مصعد|اناره|لمبات|بواب|services?)$/.test(
@@ -29,7 +29,7 @@ function classify(category, note, department) {
   );
   if (water && services) return 'karim_review';
   if (water) return 'karim_water';
-  if (services || words.includes('صيانه')) return 'karim_services';
+  if (services) return 'karim_services';
   return 'karim_review';
 }
 

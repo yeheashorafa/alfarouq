@@ -6,15 +6,15 @@ import { base, path, sum, type Period, type Charge, type Run } from '@/lib/opera
 import type { Post } from './DepartmentPanel';
 
 type Unit = Period['unit'];
-type Price = { unit: Unit; setUnit: (u: Unit) => void; rate: string; setRate: (s: string) => void };
+type Price = { unit: Unit; setUnit: (u: Unit) => void; rate: string; setRate: (s: string) => void; disabled?: boolean };
 const unitName = { month: 'الخدمات', m3: 'الكوب', kg: 'الكيلو' };
-export function PriceFields({ unit, setUnit, rate, setRate }: Price) {
+export function PriceFields({ unit, setUnit, rate, setRate, disabled }: Price) {
   return (
     <>
       {unit !== 'month' && (
         <label>
           وحدة القياس
-          <select className="input" value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
+          <select className="input" disabled={disabled} value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
             <option value="m3">كوب</option>
             <option value="kg">كيلو</option>
           </select>
@@ -30,6 +30,7 @@ export function PriceFields({ unit, setUnit, rate, setRate }: Price) {
           max="10000000"
           step=".01"
           required
+          disabled={disabled}
           value={rate}
           onChange={(e) => setRate(e.target.value)}
         />
@@ -38,10 +39,13 @@ export function PriceFields({ unit, setUnit, rate, setRate }: Price) {
   );
 }
 
-function PeriodPrice({ p, busy, run }: { p: Period; busy: boolean; run: Run }) {
+function PeriodPrice({ p, busy, run, onPending }: {
+  p: Period; busy: boolean; run: Run; onPending: (v: boolean) => void;
+}) {
   const [unit, setUnit] = useState(p.unit),
     [rate, setRate] = useState(p.rate);
   const changed = Number(rate) !== Number(p.rate) || p.unit !== unit;
+  useEffect(() => { onPending(changed); }, [onPending, changed]);
   if (p.status === 'closed')
     return (
       <strong>
@@ -65,7 +69,7 @@ function PeriodPrice({ p, busy, run }: { p: Period; busy: boolean; run: Run }) {
         );
       }}
     >
-      <PriceFields {...{ unit, setUnit, rate, setRate }} />
+      <PriceFields disabled={busy} {...{ unit, setUnit, rate, setRate }} />
       {changed ? (
         <div className="actions">
           <button className="btn gold sm" disabled={busy}>
@@ -100,6 +104,7 @@ type Props = {
   run: Run;
   post: Post;
   error: string;
+  onDraft?: (v: boolean) => void;
 };
 const missing = (r: Charge) => r.previous_reading !== null && r.current_reading === null;
 const settled = (r: Charge) => !missing(r) && !Number(r.current_remaining) && Number(r.paid) > 0;
@@ -120,6 +125,7 @@ export function PeriodPanel({
   run,
   post,
   error,
+  onDraft,
 }: Props) {
   const [search, find] = useState(''),
     [filter, select] = useState(''),
@@ -139,6 +145,18 @@ export function PeriodPanel({
             : state(r) === filter))
   );
   const pending = Object.keys(drafts).length;
+  const [changingPrice, setChangingPrice] = useState(false);
+  const hasDraft = !!pending || changingPrice;
+  useEffect(() => {
+    onDraft?.(hasDraft);
+    if (!hasDraft) return;
+    const protect = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', protect);
+    return () => {
+      window.removeEventListener('beforeunload', protect);
+      onDraft?.(false);
+    };
+  }, [onDraft, hasDraft]);
   const periodName = services ? 'الشهر' : 'الأسبوع';
   const waiting = rows.filter(missing).length;
   const totalUnits = rows.reduce((a, r) => a + Math.round(Number(r.consumption) * 1000), 0) / 1000;
@@ -179,7 +197,7 @@ export function PeriodPanel({
           )}
           {!!pending && <span className="exp">قراءات غير محفوظة ({pending})</span>}
         </div>
-        <PeriodPrice p={p} busy={busy || !!pending} run={run} key={p.rate + p.unit + p.status} />
+        <PeriodPrice p={p} onPending={setChangingPrice} busy={busy || !!pending} run={run} key={p.rate + p.unit + p.status} />
         {!open && admin && (
           <label className="check">
             <input type="checkbox" checked={correct} onChange={(e) => allow(e.target.checked)} />
@@ -235,7 +253,7 @@ export function PeriodPanel({
             {visible.map((r) => (
               <FamilyRow
                 key={r.id}
-                {...{ r, p, services, editable, busy, manager, run, post }}
+                {...{ r, p, services, editable, busy: busy || changingPrice, manager, run, post }}
                 pay={() => pay(r)}
                 current={drafts[r.id] ?? r.current_reading ?? ''}
                 update={(value) =>
@@ -261,7 +279,7 @@ export function PeriodPanel({
         <div className="actions">
           <button
             className="btn ghost"
-            disabled={busy || !!pending}
+            disabled={busy || hasDraft}
             onClick={async () => {
               if (
                 confirm(open ? 'تأكيد إغلاق الفترة؟' : 'إعادة فتح الفترة؟') &&
@@ -340,7 +358,7 @@ function FamilyRow({
           </button>
           {past > 0 && <small className="exp">دين سابق {money(past)}</small>}
           {Number(r.adjustment) !== 0 && <small>تسوية {money(Number(r.adjustment))}</small>}
-          {Number(r.paid) > 0 && due > 0 && <small>متبقٍ {money(due)}</small>}
+          {Number(r.paid) > 0 && due > past && <small>متبقٍ {money(due)}</small>}
         </th>
         {!services && (
           <>
@@ -399,6 +417,7 @@ function FamilyRow({
         <td className="row-payment">
           <button
             className={'pay-button ' + (paid ? 'done' : !due && !missing(r) ? 'none' : 'due')}
+            title={canPay ? 'تسجيل دفعة' : ''}
             disabled={!canPay || busy}
             onClick={pay}
           >
@@ -415,9 +434,9 @@ function FamilyRow({
               'لم يدفع'
             )}
           </button>
-          {canPay && (
-            <button className="text-action pay-link" onClick={pay}>
-              {paid || missing(r) ? 'سداد الدين' : 'دفع'}
+          {canPay && (paid || missing(r)) && (
+            <button className="text-action pay-link" disabled={busy} onClick={pay}>
+              سداد الدين
             </button>
           )}
         </td>

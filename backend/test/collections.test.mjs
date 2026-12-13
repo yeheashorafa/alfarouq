@@ -87,6 +87,8 @@ after(async () => {
 });
 test('old cash is assigned once, disputed entries held for audited manager review', async () => {
   assert.equal(classify('أخرى', 'مَيّاه'), 'karim_water');
+  assert.equal(classify('صيانة', 'للمياه'), 'karim_water');
+  assert.equal(classify('صيانة', ''), 'karim_review');
   assert.equal(classify('صيانة', 'لمبات الدرج'), 'karim_services');
   assert.equal(classify('مياه', 'خدمات'), 'karim_review');
   assert.equal(classify('أخرى', 'مياه', 'services'), 'karim_services');

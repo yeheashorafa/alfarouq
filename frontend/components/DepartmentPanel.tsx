@@ -47,6 +47,8 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(''),
     [error, setError] = useState('');
+  const [hasDraft, setDraft] = useState(false);
+  const mayLeave = () => !hasDraft || confirm('هناك تغييرات غير محفوظة. هل تريد تركها؟');
   const pending = useRef(false),
     keys = useRef(new Map<string, string>()),
     selection = useRef<number | undefined>(undefined),
@@ -117,7 +119,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
           )}
           <h2>{departmentLabels[d]}</h2>
         </div>
-        <button className="btn ghost" disabled={busy} onClick={() => void run(async () => {}, 'تم التحديث')}>
+        <button className="btn ghost" disabled={busy || hasDraft} onClick={() => void run(async () => {}, 'تم التحديث')}>
           تحديث
         </button>
       </div>
@@ -128,6 +130,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
             aria-pressed={tab === i}
             disabled={busy}
             onClick={() => {
+              if (i !== tab && !mayLeave()) return;
               setTab(i);
               setMsg('');
               setError('');
@@ -163,6 +166,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   disabled={busy}
                   value={period?.id || ''}
                   onChange={(e) => {
+                    if (!mayLeave()) return;
                     selection.current = Number(e.target.value);
                     void run(async () => {}, '');
                   }}
@@ -176,7 +180,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               </label>
               {period && (
                 <ReportExports
-                  disabled={busy}
+                  disabled={busy || hasDraft}
                   name={d + '-' + period.starts}
                   url={base + '/reports/collection?' + d + '=' + period.id}
                 />
@@ -211,6 +215,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   run={run}
                   post={post}
                   error={error}
+                  onDraft={setDraft}
                 />
               )}
               {!detail && (

@@ -416,8 +416,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       if (
         (allocation === 'current' && cents(b.amount) !== cents(row.current_remaining)) ||
         (allocation === 'full' && cents(b.amount) !== cents(row.remaining)) ||
-        (b.expected_remaining !== undefined &&
-          (!validAmount(b.expected_remaining) || cents(b.expected_remaining) !== cents(row.remaining))) ||
+        (b.expected_remaining !== undefined && b.expected_remaining !== row.remaining) ||
         (b.expected_previous !== undefined && b.expected_previous !== row.previous_remaining)
       )
         fail(409, 'تغيّر المستحق، حدّث الكشف وراجع المبلغ');

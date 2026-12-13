@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { readFile } from 'node:fs/promises';
 const { readSheet } = require('../../backend/src/xlsx');
+const usersPrefix = 'v2_' + randomBytes(4).toString('hex') + '_';
 const password = randomBytes(20).toString('hex');
 const admin = process.env.QA_ADMIN_PASSWORD!;
 const Zip = require('../../backend/node_modules/adm-zip');
@@ -33,7 +34,7 @@ const saved = async (page: Page, text = 'تم الحفظ بنجاح') => {
 };
 async function login(page: Page, role: string) {
   await page.goto('/admin/login');
-  await page.getByLabel('اسم المستخدم').fill(role === 'admin' ? 'qa_admin' : 'v2_' + role);
+  await page.getByLabel('اسم المستخدم').fill(role === 'admin' ? 'qa_admin' : usersPrefix + role);
   await page.getByLabel('كلمة المرور').fill(role === 'admin' ? admin : password);
   await button(page, 'دخول').click();
   await expect(page).toHaveURL(
@@ -73,7 +74,7 @@ test.beforeAll(async ({ request }) => {
   expect(session.status()).toBe(200);
   for (const role of [...departments, 'finance']) {
     const result = await request.post('/api/admin/users', {
-      data: { name: 'V2 ' + role, username: 'v2_' + role, role, password },
+      data: { name: 'V2 ' + role, username: usersPrefix + role, role, password },
     });
     expect(result.status()).toBe(201);
   }
@@ -188,9 +189,9 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   await expect(movements).toHaveCount(0);
   await button(page, 'مسح الفلاتر').click();
   await page.getByText('التاريخ والمبلغ والترتيب').click();
-  await page.getByLabel('أقل مبلغ').fill('121');
+  await page.getByRole('spinbutton', { name: 'أقل مبلغ', exact: true }).fill('121');
   await expect(page.getByText('لا توجد حركات مطابقة.')).toBeVisible();
-  await page.getByLabel('أقل مبلغ').fill('120');
+  await page.getByRole('spinbutton', { name: 'أقل مبلغ', exact: true }).fill('120');
   await expect(movements).toContainText('120 ₪');
   await checkWidths(page, 'public aggregates');
 });
