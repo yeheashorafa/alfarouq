@@ -83,6 +83,6 @@ export function endDate(start: string, monthly: boolean) {
   dt.setUTCMonth(dt.getUTCMonth() + 1, 0);
   return dt.toISOString().slice(0, 10);
 }
-export function sum(rows: Charge[], key: 'amount' | 'paid' | 'previous_due' | 'adjustment' | 'remaining') {
+export function sum(rows: Charge[], key: 'amount' | 'paid' | 'previous_due' | 'previous_remaining' | 'adjustment' | 'remaining') {
   return rows.reduce((a, c) => a + Math.round(Number(c[key]) * 100), 0) / 100;
 }

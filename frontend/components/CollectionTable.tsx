@@ -188,7 +188,7 @@ export function PeriodPanel({
           </div>
         </div>
         <div className="period-context">
-          <span>ديون سابقة {money(sum(rows, 'previous_due'))}</span>
+          <span>المتبقي من الديون السابقة {money(sum(rows, 'previous_remaining'))}</span>
           {!!sum(rows, 'adjustment') && <span>تسويات {money(sum(rows, 'adjustment'))}</span>}
           {!!waiting && (
             <button className="text-action" onClick={() => select('missing')}>
@@ -230,6 +230,9 @@ export function PeriodPanel({
             </select>
           </label>
         </div>
+        {editable && !!visible.length && (
+          <small className="register-hint muted">اضغط على حالة الدفع لتسجيل دفعة، وعلى اسم العائلة للتفاصيل.</small>
+        )}
         {!!visible.length && (
           <table
             className={'collection-table ' + (services ? 'monthly' : 'weekly')}
