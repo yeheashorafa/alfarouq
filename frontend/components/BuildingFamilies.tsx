@@ -319,6 +319,8 @@ export default function BuildingFamilies({
                           <span>
                             #{p.id} · {fmtDateTime(p.created_at)} · {p.author} ·{' '}
                             <bdi>{money(Number(p.amount))}</bdi>
+                            {p.allocation === 'current' && ' · للفترة الحالية فقط'}
+                            {p.allocation === 'full' && ' · سداد كامل'}
                           </span>
                           {p.reversal ? (
                             <span className="exp">

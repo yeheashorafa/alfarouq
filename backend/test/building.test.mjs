@@ -5,7 +5,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 const require = createRequire(import.meta.url);
 const { createTestDatabase } = require('./mysql-test-env.cjs');
-const { mime, workbook, readSheet } = require('../src/xlsx');
+const { mime, readSheet } = require('../src/xlsx');
 const { restore, checksum } = require('../src/restore');
 const schema = require('../src/schema');
 const mysql = require('mysql2/promise');
@@ -144,7 +144,7 @@ test('role boundaries, origins, account access and export authorization', async 
       '/api/admin/backup',
     ])
       await reject(403, role, path);
-    await reject(403, role, '/' + role + '/import/families', Buffer.from('invalid'));
+    await reject(404, role, '/' + role + '/import/families', Buffer.from('invalid'));
   }
   for (const role of [admin, finance]) assert.equal((await ok(role, '/departments')).departments.length, 3);
   await reject(403, admin, '/services/families', { name: 'مرفوض' }, 'POST', {
@@ -260,50 +260,32 @@ test('water carry, exact billing and historical admin correction with forward va
   assert.equal(carried.previous_due, '0.00');
 });
 
-test('Excel preview, scoped import, duplicate prevention, unchanged data on invalid rows and exports', async () => {
-  const url = '/water_external/import/families',
-    sheet = '/water_external/excel/';
-  const header = readSheet(await ok(finance, sheet + 'template'))[0].values;
-  const data = [header, ['عائلة خارجية', '0002', 22.375, 4.25, 1], ['أرشيف', '0021', 12, 0, 0]];
-  const file = workbook('مشتركون', data);
-  await reject(400, finance, url, Buffer.from('invalid'));
-  await reject(413, finance, url, Buffer.alloc(1048577));
-  await reject(400, finance, url, workbook('تجربة', [...data, ['خطأ', '4', 2, -1, 1]]));
-  await reject(409, finance, url, workbook('تجربة', [...data, data[1]]));
-  const preview = await ok(finance, url, file);
-  assert.equal(preview.count, 2);
-  assert.equal((await ok(outside, '/water_external/families')).families.length, 0);
-  await reject(409, finance, url + '?confirm=invalid', file);
-  await ok(finance, url + '?confirm=' + preview.digest, file);
-  assert.ok((await ok(finance, url + '?confirm=' + preview.digest, file)).replayed);
+test('manual external families, no upload routes, and scoped Excel reports', async () => {
+  const sheet = '/water_external/excel/';
+  for (const role of [admin, finance, outside]) {
+    for (const kind of ['families','readings'])
+      await reject(404, role, '/water_external/import/'+kind, Buffer.from('invalid'));
+    await reject(404, role, sheet+'template');
+  }
+  await ok(outside, '/water_external/families', { name:'عائلة خارجية',reference_code:'0002',initial_reading:22.375,opening_due:4.25 });
+  await ok(outside, '/water_external/families', { name:'أرشيف',reference_code:'0021',initial_reading:12,active:false });
   const subs = (await ok(outside, '/water_external/families')).families;
   assert.equal(subs.length, 2);
-  assert.ok(subs.every((f) => f.location === 'external'));
-  const p = await postPeriod(outside, '2026-02-01', '2026-02-08', 2);
-  const [c] = (await period(outside, p.id)).rows;
-  assert.equal(c.previous_due, '4.25');
-  const input = readSheet(await ok(finance, sheet + 'readings?period=' + p.id));
-  assert.equal(input.length, 2);
-  input[1].values[4] = 25.5;
-  input[1].values[5] = 'ملاحظة عداد';
-  const values = workbook(
-    'القراءات',
-    input.map((i) => i.values)
-  );
-  const readings = '/water_external/import/readings?period=' + p.id;
-  const info = await ok(admin, readings, values);
-  assert.equal(info.preview[0].amount, '6.25');
-  await ok(admin, readings + '&confirm=' + info.digest, values);
-  const result = (await period(outside, p.id)).rows[0];
-  assert.equal(result.remaining, '10.50');
-  assert.equal(result.note, 'ملاحظة عداد');
+  assert.ok(subs.every(f => f.location === 'external'));
+  const p = await postPeriod(outside,'2026-02-01','2026-02-08',2);
+  const [c] = (await period(outside,p.id)).rows;
+  assert.equal(c.previous_due,'4.25');
+  await update(outside,c,25.5,'ملاحظة عداد');
+  const result = (await period(outside,p.id)).rows[0];
+  assert.equal(result.remaining,'10.50');
+  assert.equal(result.note,'ملاحظة عداد');
   const report = readSheet(await ok(finance, sheet + 'period?period=' + p.id));
   assert.equal(report[1].values[3], '0002');
   assert.equal(report[1].values[7], '3.125');
   await reject(403, inside, '/water_internal/excel/period?period=' + p.id);
   for (const kind of ['families', 'balances', 'transfers'])
     assert.ok(readSheet(await ok(outside, sheet + kind)).length > 0);
-  assert.equal((await db.get('SELECT COUNT(*) n FROM building_imports')).n, 2);
+  assert.equal((await db.get('SELECT COUNT(*) n FROM building_imports')).n, 0);
 });
 
 test('two simultaneous payments cannot overpay, reversal preserves history and debt-only inactive periods', async () => {
@@ -390,7 +372,7 @@ test('cash reserved once, rejected funds released, concurrent acceptance credits
   console.log('Reconciled 934.75 + 120.25 + 14.50 + 10.50 =', ledger.balance);
 });
 
-test('public summaries contain aggregates only and old share links expire', async () => {
+test('public summaries contain allowlisted financial entries only and old share links expire', async () => {
   await ok(
     admin,
     '/api/admin/settings',
@@ -403,6 +385,11 @@ test('public summaries contain aggregates only and old share links expire', asyn
   assert.equal(data.officer, '');
   assert.deepEqual(data.payers, []);
   assert.deepEqual(data.recent, []);
+  assert.equal(data.movements.length, data.count);
+  for (const row of data.movements)
+    assert.deepEqual(Object.keys(row).sort(),['amount','category','date','source','type']);
+  assert.ok(data.movements.some(t => t.category === 'أخرى' && t.amount === 950));
+  assert.doesNotMatch(JSON.stringify(data.movements),/تحصيل|اسم محمي|أبو كريم|تسليم .*#/);
   assert.deepEqual(data.audit, []);
   assert.doesNotMatch(
     JSON.stringify(data),

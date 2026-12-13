@@ -2,11 +2,14 @@
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { api } from '@/lib/api';
 import { CATEGORIES, fmtDate, money, today } from '@/lib/format';
+import { FinanceExports } from '@/components/ReportExports';
 import { useAuth } from '@/components/auth';
 import type { Payer, Tx } from '@/lib/types';
 
 export default function Transactions() {
   const {user}=useAuth();
+  const manager = user?.role === 'admin' || user?.role === 'finance';
+  const [review, setReview] = useState(false);
   const [more,setMore]=useState(false);
   const pending = useRef(false);
   const request = useRef<{ payload: string; id: string } | null>(null);
@@ -21,12 +24,14 @@ export default function Transactions() {
   const [msg, setMsg] = useState<{ ok: boolean; m: string } | null>(null);
   const [cancel, setCancel] = useState<{ id: number; reason: string } | null>(null);
 
-  const load = useCallback(async () => {
-    const [a, b] = await Promise.all([api<{ list: Tx[];hasMore:boolean }>('/api/admin/transactions'), api<{ payers: Payer[] }>('/api/admin/payers')]);
-    setList(a.list); setMore(a.hasMore); setPayers(b.payers); setLoaded(true);
+  const load = useCallback(async (reviewOnly = new URLSearchParams(window.location.search).get('review') === '1') => {
+    const [a, b] = await Promise.all([api<{ list: Tx[];hasMore:boolean }>('/api/admin/transactions'+(reviewOnly?'?review=1':'')), api<{ payers: Payer[] }>('/api/admin/payers')]);
+    setReview(reviewOnly); setList(a.list); setMore(a.hasMore); setPayers(b.payers); setLoaded(true);
     setF((x) => (b.payers.some(p => String(p.id) === x.payer_id) ? x : { ...x, payer_id: '' }));
   }, []);
-  useEffect(() => { load().catch((e) => setMsg({ok:false,m:e.message})); }, [load]);
+  useEffect(() => {
+    void load().catch(e=>setMsg({ok:false,m:e.message}));
+  }, [load]);
 
   const flash = (ok: boolean, m: string) => { setMsg({ ok, m }); setTimeout(() => setMsg(null), 3500); };
 
@@ -50,6 +55,15 @@ export default function Transactions() {
       setF({ ...f, amount: '', note: '' }); flash(true, 'تم الحفظ، وتحدثت صفحة الأعضاء'); await load();
     } catch (x) { flash(false, (x as Error).message); } finally { pending.current = false; setBusy(false); }
   };
+  const classify = async (tx:Tx, payer:Payer) => {
+    if (pending.current || !confirm('تسجيل الحركة #' + tx.id + ' بمبلغ ' + money(tx.amount) + ' باسم ' + payer.name + '؟')) return;
+    pending.current=true;setBusy(true);
+    try {
+      await api('/api/admin/transactions/'+tx.id+'/account',{method:'PATCH',body:{expected_payer:tx.payer_id,payer_id:payer.id}});
+      await load(); flash(true,'تم تحديث الحساب دون تغيير رصيد الصندوق');
+    } catch (e) { flash(false,(e as Error).message); }
+    finally { pending.current=false;setBusy(false); }
+  };
   const doCancel = async () => {
     if (!cancel || pending.current) return;
     pending.current = true; setBusy(true);
@@ -61,7 +75,8 @@ export default function Transactions() {
     <>
       <div className="head top"><h2>الحركات</h2>{(user?.role==='admin'||user?.role==='finance')&&<a className="btn ghost" href="/api/admin/transactions.xlsx" download>تصدير كل الحركات Excel</a>}</div>
       {msg && <div className={`alert ${msg.ok ? 'ok' : 'err'}`}>{msg.m}</div>}
-      <form ref={formRef} className="card form" onSubmit={save}>
+      {manager && <FinanceExports payers={payers} />}
+      {!review && <form ref={formRef} className="card form" onSubmit={save}>
         <h3>{editing === null ? 'إضافة حركة جديدة' : 'تعديل الحركة'}</h3>
         <div className="seg">
           <button type="button" className={type === 'income' ? 'on inc' : ''} onClick={() => setType('income')}>+ مدخول</button>
@@ -78,10 +93,23 @@ export default function Transactions() {
         {!loaded && <button type="button" className="btn ghost" onClick={() => load().catch(e => setMsg({ok:false,m:e.message}))}>إعادة تحميل البيانات</button>}
         <button className="btn gold" disabled={busy || !loaded || !f.payer_id}>{editing === null ? 'حفظ الحركة' : 'حفظ التعديل'}</button>
         {editing !== null && <button type="button" className="btn ghost" disabled={busy} onClick={reset}>تراجع عن التعديل</button>}
-      </form>
+      </form>}
 
       <section className="card" style={{ marginTop: 14 }}>
-        <h3>كل الحركات</h3>
+        <div className="head">
+          <h3>{review?'حركات أبو كريم بحاجة لمراجعة':'كل الحركات'}</h3>
+          {manager && <button className="btn ghost sm" disabled={busy || !loaded} onClick={async()=>{
+            setBusy(true);
+            try {
+              await load(!review);
+              window.history.replaceState(null,'',review?'/admin/transactions':'/admin/transactions?review=1');
+              reset();setCancel(null);
+            } catch(e){ flash(false,(e as Error).message); }
+            finally{ setBusy(false); }
+          }}>{review?'عرض كل الحركات':'بحاجة لمراجعة'}</button>}
+        </div>
+        {review && <p className="muted">هذه الحركات محسوبة في الإجمالي. اختر خدمات أو مياه لتحديد الحساب.</p>}
+        {loaded && review && !list.length && <p role="status">لا توجد حركات تحتاج لمراجعة.</p>}
         <table className="tbl">
           <thead><tr><th>التاريخ</th><th>النوع</th><th>البيان</th><th>المسؤول</th><th>المبلغ</th><th /></tr></thead>
           <tbody>
@@ -89,11 +117,20 @@ export default function Transactions() {
               <tr key={t.id} className={t.status === 'cancelled' ? 'x' : ''}>
                 <td data-label="التاريخ">{fmtDate(t.date)}</td>
                 <td data-label="النوع"><span className={`chip ${t.type === 'income' ? 'i' : 'e'}`}>{t.type === 'income' ? 'مدخول' : 'مصروف'}</span></td>
-                <td data-label="البيان">{t.note || t.category}{t.created_by_name && <small className="muted"> · أدخلها {t.created_by_name}</small>}</td>
+                <td data-label="البيان">{t.category}{t.note && <> · {t.note}</>}{t.created_by_name && <small className="muted"> · أدخلها {t.created_by_name}</small>}</td>
                 <td data-label="المسؤول">{t.payer_name}</td>
                 <td data-label="المبلغ"><b className={t.type === 'income' ? 'inc' : 'exp'}>{money(t.amount)}</b></td>
                 <td data-label="">
+                  {manager && t.account_code && t.status === 'active' && (
+                    <div className="actions account-actions">
+                      {payers.filter(p=>p.account_code && p.id!==t.payer_id).map(p=>
+                        <button className="btn sm ghost" key={p.id} disabled={busy || editing!==null} onClick={()=>void classify(t,p)}>
+                          {t.account_code==='karim_review'?p.duty:'نقل إلى '+p.duty}
+                        </button>)}
+                    </div>
+                  )}
                   {t.status === 'cancelled' ? <small className="muted">ملغاة: {t.cancel_reason}</small>
+                    : t.account_code==='karim_review' ? <small className="muted">بانتظار تصنيف المدير أو المالي</small>
                     : t.transfer_id ? <span className="tag">تسليم معتمد #{t.transfer_id}</span> : cancel?.id === t.id ? (
                       <span className="inl">
                         <input className="input" autoFocus placeholder="سبب الإلغاء" value={cancel.reason} onChange={(e) => setCancel({ id: t.id, reason: e.target.value })} />
@@ -110,7 +147,7 @@ export default function Transactions() {
           const last=list.at(-1);if(!last||busy)return;
           setBusy(true);
           try{
-            const page=await api<{list:Tx[];hasMore:boolean}>('/api/admin/transactions?before_date='+last.date+'&before_id='+last.id);
+            const page=await api<{list:Tx[];hasMore:boolean}>('/api/admin/transactions?'+(review?'review=1&':'')+'before_date='+last.date+'&before_id='+last.id);
             setList(old=>[...old,...page.list]);setMore(page.hasMore);
           }catch(e){flash(false,(e as Error).message)}finally{setBusy(false)}
         }}>عرض حركات أقدم</button>}

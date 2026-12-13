@@ -59,7 +59,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal(initial.data.count,0);
   assert.equal((await request('/api/admin/payers','POST',{name:'QA Payer',duty:'QA Service'},admin.cookie)).status,201);
   const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
-  for(const name of ['أبو كريم الشرفا','أبو آدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) assert.equal(payers.data.payers.filter(p=>p.name===name).length,1);
+  for(const name of ['أبو كريم الشرفا خدمات','أبو كريم الشرفا مياه','أبو آدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) assert.equal(payers.data.payers.filter(p=>p.name===name).length,1);
   const body={request_id:randomUUID(),type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
   assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
   assert.equal((await request('/api/admin/transactions','POST',body,editor.cookie,'https://untrusted.invalid')).status,403);

@@ -1,5 +1,5 @@
 import type { Department } from './types';
-export type Period = { id: number; starts: string; ends: string; rate: string; status: 'open' | 'closed' };
+export type Period = { id: number; starts: string; ends: string; rate: string; unit: 'month'|'m3'|'kg'; status: 'open' | 'closed' };
 export type Person = { id: number; name: string; reference_code: string };
 export type Family = Person & { active: number; initial_reading: string; opening_due: string; remaining: string };
 export type Charge = {
@@ -14,6 +14,8 @@ export type Charge = {
   amount: string;
   paid: string;
   previous_due: string;
+  previous_remaining: string;
+  current_remaining: string;
   adjustment: string;
   total_due: string;
   remaining: string;
@@ -56,6 +58,7 @@ export type Statement = {
   payments: {
     id: number;
     charge_id: number;
+    allocation: 'current'|'oldest'|'full';
     starts: string;
     amount: string;
     created_at: string;
@@ -80,6 +83,6 @@ export function endDate(start: string, monthly: boolean) {
   dt.setUTCMonth(dt.getUTCMonth() + 1, 0);
   return dt.toISOString().slice(0, 10);
 }
-export function sum(rows: Charge[], key: 'amount' | 'paid' | 'previous_due' | 'adjustment' | 'remaining') {
+export function sum(rows: Charge[], key: 'amount' | 'paid' | 'previous_due' | 'previous_remaining' | 'adjustment' | 'remaining') {
   return rows.reduce((a, c) => a + Math.round(Number(c[key]) * 100), 0) / 100;
 }

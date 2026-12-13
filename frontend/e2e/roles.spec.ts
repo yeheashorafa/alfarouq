@@ -30,9 +30,9 @@ test('admin and editor workflows on isolated data',async({page})=>{
  expect((await page.request.get('/api/admin/users')).status()).toBe(403);
  await page.goto('/admin/transactions');
  await expect(page.getByLabel('مسؤول الدفع')).toContainText('QA Payer');
- for(const name of ['أبو كريم الشرفا','أبو آدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) await expect(page.getByLabel('مسؤول الدفع')).toContainText(name);
+ for(const name of ['أبو كريم الشرفا خدمات','أبو كريم الشرفا مياه','أبو آدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) await expect(page.getByLabel('مسؤول الدفع')).toContainText(name);
  await expect(page.getByRole('button',{name:'حفظ الحركة'})).toBeDisabled();
- await page.getByLabel('مسؤول الدفع').selectOption({label:'أبو كريم الشرفا'});
+ await page.getByLabel('مسؤول الدفع').selectOption({label:'أبو كريم الشرفا خدمات'});
  await page.getByLabel('البند',{exact:true}).selectOption({label:'حارس العمارة'});
  await page.getByLabel('المبلغ (₪)').fill('12.34');
  await page.getByLabel('ملاحظة داخلية').fill('QA transaction');

@@ -90,6 +90,8 @@ function init() {
         await schema.settlements(connection);
         await q.run('INSERT INTO schema_migrations(version) VALUES(?)',[5]);
       }
+      const upgrade = !(await q.get('SELECT version FROM schema_migrations WHERE version=6'));
+      if (upgrade) await schema.collections(connection);
       await connection.beginTransaction();
       try {
         const defaults = [
@@ -130,6 +132,11 @@ function init() {
           const payer=await q.get('SELECT id FROM payers WHERE name IN (?,?) ORDER BY id LIMIT 1',[name,code==='water_external'?'أبو أدم الحلاق':name]);
           await q.run('INSERT INTO building_departments(code,payer_id) VALUES(?,?) ON DUPLICATE KEY UPDATE payer_id=COALESCE(payer_id,?)',[code,payer?.id??null,payer?.id??null]);
         }
+        if (upgrade) {
+          await require('./payer-accounts').splitAccounts(q);
+          await q.run("UPDATE building_periods SET unit='month' WHERE department='services'");
+          await q.run('INSERT INTO schema_migrations(version) VALUES(6)');
+        }
         await connection.commit();
       } catch (err) {
         await connection.rollback();
@@ -143,9 +150,13 @@ async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
   const tables = schema.tables;
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [5]))) {
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [6]))) {
     throw new Error('Required building migration missing');
   }
+  await get('SELECT unit FROM building_periods LIMIT 1');
+  await get('SELECT allocation FROM building_payments LIMIT 1');
+  const keys = await get('SELECT COUNT(DISTINCT account_code) n FROM payers');
+  if (Number(keys.n) !== 3) throw new Error('Missing finance accounts');
   const links = await get("SELECT COUNT(*) n FROM building_departments WHERE code IN ('services','water_internal','water_external')");
   if(Number(links.n)!==3) throw new Error('Missing departments');
   if (!(await get("SELECT id FROM users WHERE role='admin' AND active=1 LIMIT 1"))) {

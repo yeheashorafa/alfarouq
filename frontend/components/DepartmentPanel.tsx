@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { today, money, fmtDate } from '@/lib/format';
+import { today, fmtDate } from '@/lib/format';
 import { departmentLabels } from '@/lib/building';
 import { useAuth } from '@/components/auth';
 import type { Department } from '@/lib/types';
@@ -10,9 +10,6 @@ import {
   base,
   endDate,
   shiftDate,
-  statuses,
-  sum,
-  path,
   type Period,
   type Charge,
   type Family,
@@ -20,16 +17,16 @@ import {
   type Funds,
   type Run,
 } from '@/lib/operations';
-import { CashTotals, Handover, Totals } from './BuildingSummary';
+import { CashTotals, Handover } from './BuildingSummary';
 import BuildingFamilies from './BuildingFamilies';
-import BuildingExcel from './BuildingExcel';
-import { ArrowRight, NotebookTabs, Users, Wallet, Sheet } from 'lucide-react';
+import { ReportExports } from './ReportExports';
+import { PeriodPanel, PriceFields } from './CollectionTable';
+import { ArrowRight, NotebookTabs, Users, Wallet } from 'lucide-react';
 
 const tabs = [
   ['الكشف والتحصيل', NotebookTabs],
   ['العائلات', Users],
   ['التسليمات', Wallet],
-  ['ملفات Excel', Sheet],
 ] as const;
 type Bundle = {
   families: Family[];
@@ -38,7 +35,7 @@ type Bundle = {
   funds: Funds;
   detail?: { period: Period; rows: Charge[] };
 };
-type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
+export type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
 
 export default function DepartmentPanel({ department: d }: { department: Department }) {
   const { user } = useAuth(),
@@ -50,6 +47,8 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(''),
     [error, setError] = useState('');
+  const [hasDraft, setDraft] = useState(false);
+  const mayLeave = () => !hasDraft || confirm('هناك تغييرات غير محفوظة. هل تريد تركها؟');
   const pending = useRef(false),
     keys = useRef(new Map<string, string>()),
     selection = useRef<number | undefined>(undefined),
@@ -120,7 +119,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
           )}
           <h2>{departmentLabels[d]}</h2>
         </div>
-        <button className="btn ghost" disabled={busy} onClick={() => void run(async () => {}, 'تم التحديث')}>
+        <button className="btn ghost" disabled={busy || hasDraft} onClick={() => void run(async () => {}, 'تم التحديث')}>
           تحديث
         </button>
       </div>
@@ -131,6 +130,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
             aria-pressed={tab === i}
             disabled={busy}
             onClick={() => {
+              if (i !== tab && !mayLeave()) return;
               setTab(i);
               setMsg('');
               setError('');
@@ -156,7 +156,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       {!data && !error && <p role="status">جارٍ التحميل…</p>}
       {data && (
         <>
-          {(tab === 0 || tab === 3) && data.periods.length > 0 && (
+          {tab === 0 && data.periods.length > 0 && (
             <div className="period-picker">
               <label>
                 الفترة
@@ -166,6 +166,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   disabled={busy}
                   value={period?.id || ''}
                   onChange={(e) => {
+                    if (!mayLeave()) return;
                     selection.current = Number(e.target.value);
                     void run(async () => {}, '');
                   }}
@@ -178,9 +179,11 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                 </select>
               </label>
               {period && (
-                <a className="btn ghost" href={url + '/excel/period?period=' + period.id} download>
-                  تنزيل كشف الفترة
-                </a>
+                <ReportExports
+                  disabled={busy || hasDraft}
+                  name={d + '-' + period.starts}
+                  url={base + '/reports/collection?' + d + '=' + period.id}
+                />
               )}
             </div>
           )}
@@ -188,7 +191,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
             <>
               {last?.status !== 'open' && (
                 <NewPeriod
-                  key={'new-'+(last?.id || 0)}
+                  key={'new-' + (last?.id || 0)}
                   services={services}
                   last={last}
                   busy={busy}
@@ -202,7 +205,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               )}
               {detail && (
                 <PeriodPanel
-                  key={'detail-'+detail.period.id}
+                  key={'detail-' + detail.period.id}
                   {...detail}
                   services={services}
                   manager={manager}
@@ -211,10 +214,12 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   busy={busy}
                   run={run}
                   post={post}
+                  error={error}
+                  onDraft={setDraft}
                 />
               )}
               {!detail && (
-                <p className="card empty">أضف العائلات يدويًا أو من ملف Excel، ثم أنشئ أول فترة لبدء التحصيل.</p>
+                <p className="card empty">ابدأ بإضافة الأسماء من «العائلات» ثم أنشئ أول فترة لبدء التحصيل.</p>
               )}
             </>
           )}
@@ -270,15 +275,22 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               </section>
             </>
           )}
-          {tab === 3 && (
-            <BuildingExcel
-              key={period?.id || 0}
-              department={d}
-              period={period}
-              manager={manager}
-              busy={busy}
-              run={run}
-            />
+          {tab === 1 && (
+            <div className="actions">
+              <a className="btn ghost sm" href={url + '/excel/families'} download>
+                تصدير الاشتراكات Excel
+              </a>
+              <a className="btn ghost sm" href={url + '/excel/balances'} download>
+                تصدير الأرصدة Excel
+              </a>
+            </div>
+          )}
+          {tab === 2 && (
+            <div>
+              <a className="btn ghost sm" href={url + '/excel/transfers'} download>
+                تصدير التسليمات Excel
+              </a>
+            </div>
           )}
         </>
       )}
@@ -300,6 +312,7 @@ function NewPeriod({
   const date = last ? (services ? shiftDate(last.ends, 1) : last.ends) : today();
   const [start, setStart] = useState(services ? date.slice(0, 7) + '-01' : date);
   const [rate, setRate] = useState(last?.rate ?? (services ? '50' : ''));
+  const [unit, setUnit] = useState<Period['unit']>(last?.unit ?? (services ? 'month' : 'm3'));
   const end = start ? endDate(start, services) : '';
   return (
     <section className="card">
@@ -307,7 +320,7 @@ function NewPeriod({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void submit({ starts: start, ends: end, rate: Number(rate) });
+          void submit({ starts: start, ends: end, rate: Number(rate), unit });
         }}
       >
         <div className="fgrid">
@@ -321,19 +334,7 @@ function NewPeriod({
               onChange={(e) => setStart(e.target.value + (services && e.target.value ? '-01' : ''))}
             />
           </label>
-          <label>
-            {services ? 'الاشتراك الشهري' : 'سعر وحدة المياه'} (₪)
-            <input
-              className="input"
-              type="number"
-              min=".01"
-              max="10000000"
-              step=".01"
-              required
-              value={rate}
-              onChange={(e) => setRate(e.target.value)}
-            />
-          </label>
+          <PriceFields unit={unit} setUnit={setUnit} rate={rate} setRate={setRate} />
         </div>
         <div className="head">
           <span className="muted">{end && <>حتى {fmtDate(end)} · السعر خاص بهذه الفترة</>}</span>
@@ -343,310 +344,5 @@ function NewPeriod({
         </div>
       </form>
     </section>
-  );
-}
-type PanelProps = {
-  period: Period;
-  rows: Charge[];
-  services: boolean;
-  manager: boolean;
-  admin: boolean;
-  last: boolean;
-  busy: boolean;
-  run: Run;
-  post: Post;
-};
-function PeriodPanel({ period: p, rows, services, manager, admin, last, busy, run, post }: PanelProps) {
-  const [search, setSearch] = useState(''),
-    [filter, setFilter] = useState(''),
-    [correct, setCorrect] = useState(false);
-  const open = p.status === 'open';
-  const visible = rows.filter(
-    (r) =>
-      (r.family_name + ' ' + r.reference_code).includes(search.trim()) &&
-      (!filter || (filter === 'missing' ? r.current_reading === null : r.payment_status === filter))
-  );
-  return (
-    <>
-      <section className="card">
-        <div className="head">
-          <h3>
-            كشف {services ? 'الشهر' : 'الأسبوع'} · {fmtDate(p.starts)}
-          </h3>
-          <span className="tag">
-            {open ? 'مفتوحة' : 'مغلقة'} · {money(Number(p.rate))}
-          </span>
-        </div>
-        <Totals
-          items={[
-            ['المستحق السابق', sum(rows, 'previous_due')],
-            ['المستحق الحالي', sum(rows, 'amount')],
-            ['التسويات', sum(rows, 'adjustment')],
-            ['المدفوع', sum(rows, 'paid')],
-            ['المتبقي', sum(rows, 'remaining')],
-          ]}
-        />
-        <div className="fgrid">
-          <label>
-            بحث عن عائلة
-            <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </label>
-          <label>
-            حالة السداد
-            <select className="input" value={filter} onChange={(e) => setFilter(e.target.value)}>
-              <option value="">كل العائلات ({rows.length})</option>
-              {Object.entries(statuses).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-              {!services && <option value="missing">بانتظار القراءة</option>}
-            </select>
-          </label>
-        </div>
-        {!open && admin && (
-          <label className="check">
-            <input type="checkbox" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
-            تصحيح إداري للفترة المغلقة مع إعادة حساب الترحيل
-          </label>
-        )}
-      </section>
-      <div className="building-grid">
-        {visible.map((r) => (
-          <ChargeCard
-            key={[r.id, r.current_reading, r.note, r.paid, r.adjustment, r.previous_due, p.status].join(':')}
-            row={r}
-            services={services}
-            manager={manager}
-            busy={busy}
-            editable={open || (admin && correct)}
-            run={run}
-            post={post}
-          />
-        ))}
-      </div>
-      {!visible.length && (
-        <p className="card empty">{rows.length ? 'لا توجد نتائج مطابقة.' : 'لا توجد اشتراكات لهذه الفترة.'}</p>
-      )}
-      {(open || (admin && last)) && (
-        <div className="actions">
-          <button
-            className="btn ghost"
-            disabled={busy}
-            onClick={async () => {
-              if (confirm(open ? 'تأكيد إغلاق الفترة؟' : 'إعادة فتح الفترة؟')) {
-                if (
-                  await run(() =>
-                    api(base + '/period/' + p.id + '/status', { body: { status: open ? 'closed' : 'open' } })
-                  )
-                )
-                  setCorrect(false);
-              }
-            }}
-          >
-            {open ? 'حفظ وإغلاق الفترة' : 'إعادة فتح الفترة'}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
-function ChargeCard({
-  row: r,
-  services,
-  manager,
-  busy,
-  editable,
-  run,
-  post,
-}: {
-  row: Charge;
-  services: boolean;
-  manager: boolean;
-  busy: boolean;
-  editable: boolean;
-  run: Run;
-  post: Post;
-}) {
-  const [current, setCurrent] = useState(r.current_reading ?? ''),
-    [note, setNote] = useState(r.note),
-    [payment, setPayment] = useState('');
-  const remaining = Number(r.remaining),
-    waiting = !services && r.current_reading === null;
-  const changed = !services && current !== '' && Number(current) !== Number(r.current_reading);
-  const pay = (amount: number) => post(path(r) + '/payment', { amount }, 'تم تسجيل الدفعة');
-  return (
-    <article className="card charge-card">
-      <div className="head">
-        <h3>
-          {r.family_name} {r.reference_code && <small className="muted">· {r.reference_code}</small>}
-        </h3>
-        <span className={'status ' + (waiting ? 'pending' : r.payment_status)}>
-          {waiting ? 'بانتظار القراءة' : statuses[r.payment_status]}
-        </span>
-      </div>
-      {!services && (
-        <div className="meter">
-          <span>
-            السابقة <b>{r.previous_reading}</b>
-          </span>
-          <span>
-            الحالية <b>{r.current_reading ?? '—'}</b>
-          </span>
-          <span>
-            الاستهلاك <b>{r.consumption ?? '—'}</b>
-          </span>
-        </div>
-      )}
-      <div className="st">
-        <span>السابق</span>
-        <bdi>{money(Number(r.previous_due))}</bdi>
-      </div>
-      <div className="st">
-        <span>الحالي</span>
-        <bdi>{money(Number(r.amount))}</bdi>
-      </div>
-      {Number(r.adjustment) !== 0 && (
-        <div className="st">
-          <span>التسويات</span>
-          <bdi>{money(Number(r.adjustment))}</bdi>
-        </div>
-      )}
-      <div className="st">
-        <span>المدفوع</span>
-        <bdi className="inc">{money(Number(r.paid))}</bdi>
-      </div>
-      <div className="st">
-        <strong>إجمالي المتبقي</strong>
-        <bdi className={remaining ? 'exp' : 'inc'}>{money(remaining)}</bdi>
-      </div>
-      {editable ? (
-        <>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(() =>
-                api(path(r), {
-                  method: 'PATCH',
-                  body: { current_reading: services ? null : Number(current), note },
-                })
-              );
-            }}
-          >
-            {!services && (
-              <label>
-                القراءة الحالية
-                <input
-                  className="input"
-                  type="number"
-                  min={Number(r.previous_reading)}
-                  max="10000000000"
-                  step=".001"
-                  required
-                  value={current}
-                  onChange={(e) => setCurrent(e.target.value)}
-                />
-              </label>
-            )}
-            <label>
-              ملاحظات
-              <input className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
-            </label>
-            <button className="btn sm ghost" disabled={busy}>
-              حفظ السجل
-            </button>
-          </form>
-          {remaining > 0 && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void pay(Number(payment));
-              }}
-            >
-              <label>
-                دفعة
-                <input
-                  className="input"
-                  type="number"
-                  min=".01"
-                  max={Math.min(1e7, remaining)}
-                  step=".01"
-                  required
-                  value={payment}
-                  onChange={(e) => setPayment(e.target.value)}
-                />
-              </label>
-              <div className="actions">
-                <button className="btn sm gold" disabled={busy || changed}>
-                  تسجيل دفعة
-                </button>
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  disabled={busy || changed || remaining > 1e7}
-                  onClick={() => {
-                    if (confirm('تأكيد استلام ' + money(remaining) + ' من ' + r.family_name + '؟'))
-                      void pay(remaining);
-                  }}
-                >
-                  دفع كامل المستحق
-                </button>
-              </div>
-              {changed ? (
-                <small>احفظ القراءة قبل تسجيل الدفعة.</small>
-              ) : (
-                waiting && <small>المبلغ المتاح للسداد يشمل المستحق السابق فقط حتى حفظ القراءة.</small>
-              )}
-            </form>
-          )}
-          {manager && (
-            <details>
-              <summary>تسوية أو دعم</summary>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const data = new FormData(e.currentTarget);
-                  void post(
-                    path(r) + '/adjustment',
-                    { amount: Number(data.get('value')) * Number(data.get('sign')), reason: data.get('reason') },
-                    'تم تسجيل تسوية غير نقدية'
-                  );
-                }}
-              >
-                <label>
-                  نوع التسوية
-                  <select className="input" name="sign">
-                    <option value="-1">تخفيض أو دعم</option>
-                    <option value="1">زيادة المستحق</option>
-                  </select>
-                </label>
-                <label>
-                  مبلغ التسوية
-                  <input
-                    className="input"
-                    name="value"
-                    type="number"
-                    required
-                    step=".01"
-                    min=".01"
-                    max="10000000"
-                  />
-                </label>
-                <label>
-                  سبب التسوية
-                  <input className="input" name="reason" required minLength={3} maxLength={200} />
-                </label>
-                <button className="btn sm ghost" disabled={busy}>
-                  تسجيل تسوية
-                </button>
-              </form>
-            </details>
-          )}
-        </>
-      ) : (
-        r.note && <p>{r.note}</p>
-      )}
-    </article>
   );
 }

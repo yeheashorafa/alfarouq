@@ -41,10 +41,12 @@ module.exports = function ({ auth, safe, HttpError, log }) {
   };
   router.use(safe(auth));
   router.use((req, res, next) =>
-    manager(req.user) || departments.includes(req.user.role) ? next() : res.status(403).json({ error: 'غير مصرح' })
+    manager(req.user) || departments.includes(req.user.role)
+      ? next()
+      : res.status(403).json({ error: 'غير مصرح' })
   );
 
-  // Every write in a department takes the same InnoDB lock, including imports and decisions.
+  // Every write in a department takes the same InnoDB lock, including prices and payment decisions.
   async function lock(q, d, u) {
     check(u, d);
     const row = await q.get('SELECT * FROM building_departments WHERE code=? FOR UPDATE', [d]);
@@ -76,7 +78,8 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     try {
       return await ledger(q, d, family);
     } catch (err) {
-      if (err instanceof RangeError) fail(409, 'التعديل يجعل الدفعات تتجاوز المستحق في هذه الفترة أو فترة لاحقة');
+      if (err instanceof RangeError)
+        fail(409, 'التعديل يجعل الدفعات تتجاوز المستحق في هذه الفترة أو فترة لاحقة');
       throw err;
     }
   }
@@ -170,7 +173,10 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       id = checkId(req.body?.payer_id);
     await db.write(async (q) => {
       await lock(q, d, req.user);
-      if (!(await q.get('SELECT id FROM payers WHERE id=?', [id]))) fail(404, 'المسؤول غير موجود');
+      if (
+        !(await q.get("SELECT id FROM payers WHERE id=? AND COALESCE(account_code,'') <> 'karim_review'", [id]))
+      )
+        fail(404, 'المسؤول غير موجود');
       await q.run('UPDATE building_departments SET payer_id=? WHERE code=?', [id, d]);
       await log(req.user.id, 'building_payer', 'ربط ' + labels[d] + ' بمسؤول الدفع #' + id, q);
     });
@@ -207,10 +213,10 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       b = req.body || {};
     await db.write(async (q) => {
       await lock(q, d, req.user);
-      const f = await q.get('SELECT * FROM building_subscriptions WHERE family_id=? AND department=? FOR UPDATE', [
-        id,
-        d,
-      ]);
+      const f = await q.get(
+        'SELECT * FROM building_subscriptions WHERE family_id=? AND department=? FOR UPDATE',
+        [id, d]
+      );
       if (!f) fail(404, 'الاشتراك غير موجود');
       const updates = [];
       if (b.active !== undefined) {
@@ -249,7 +255,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         if (first) editable(first, req.user);
         if (first && d !== 'services' && reading !== Number(f.initial_reading)) {
           const total =
-            first.current_reading === null ? '0.00' : amount(reading, Number(first.current_reading), first.rate);
+            first.current_reading === null
+              ? '0.00'
+              : amount(reading, Number(first.current_reading), first.rate);
           await q.run('UPDATE building_charges SET previous_reading=?,amount=? WHERE id=?', [
             reading,
             total,
@@ -293,26 +301,32 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     const d = check(req.user, req.params.department),
       b = req.body || {},
       rate = b.rate ?? (d === 'services' ? 50 : null);
+    const unit = d === 'services' ? 'month' : (b.unit ?? 'm3');
+    if (d !== 'services' && !['kg', 'm3'].includes(unit)) fail(400, 'اختر الكيلو أو الكوب');
     if (!validPeriod(d, b.starts, b.ends, rate))
       fail(400, d === 'services' ? 'حدد شهرًا كاملًا وسعرًا صحيحًا' : 'حدد سبعة أيام وسعرًا صحيحًا');
     const id = await db.write(async (q) => {
       await lock(q, d, req.user);
-      const last = await q.get('SELECT * FROM building_periods WHERE department=? ORDER BY starts DESC LIMIT 1', [
-        d,
-      ]);
+      const last = await q.get(
+        'SELECT * FROM building_periods WHERE department=? ORDER BY starts DESC LIMIT 1',
+        [d]
+      );
       if (
         last &&
         (last.status !== 'closed' || b.starts < last.ends || (d === 'services' && b.starts === last.ends))
       )
         fail(409, 'أغلق الفترة السابقة وحدد فترة لاحقة');
-      const p = await q.run('INSERT INTO building_periods(department,starts,ends,rate) VALUES(?,?,?,?)', [
-        d,
-        b.starts,
-        b.ends,
-        rate,
-      ]);
+      const p = await q.run(
+        'INSERT INTO building_periods(department,starts,ends,rate,unit) VALUES(?,?,?,?,?)',
+        [d, b.starts, b.ends, rate, unit]
+      );
       await populate(q, { id: p.insertId, department: d, starts: b.starts, rate });
-      await log(req.user.id, 'building_period', 'إنشاء فترة ' + labels[d] + ' ' + b.starts + ' بسعر ' + rate, q);
+      await log(
+        req.user.id,
+        'building_period',
+        'إنشاء فترة ' + labels[d] + ' ' + b.starts + ' بسعر ' + rate,
+        q
+      );
       return p.insertId;
     });
     res.status(201).json({ id });
@@ -325,16 +339,66 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       })
     );
   });
+  route('patch', '/period/:id/rate', async (req, res) => {
+    const { rate, expected_rate } = req.body || {};
+    if (!validAmount(rate) || !validAmount(expected_rate)) fail(400, 'أدخل سعرًا صحيحًا');
+    await db.write(async (q) => {
+      const p = await period(q, req.params.id, req.user, true);
+      if (p.status !== 'open') fail(409, 'السعر خاص بالفترة المفتوحة فقط');
+      if (cents(p.rate) !== cents(expected_rate)) fail(409, 'تغيّر السعر، حدّث الكشف أولًا');
+      const unit = req.body.unit ?? p.unit;
+      if (p.department === 'services' ? unit !== 'month' : !['m3', 'kg'].includes(unit))
+        fail(400, 'وحدة غير صحيحة');
+      if (cents(p.rate) === cents(rate) && p.unit === unit) return;
+      const rows = await q.all('SELECT * FROM building_charges WHERE period_id=? FOR UPDATE', [p.id]);
+      for (const c of rows) {
+        // A paused services subscription has a zero base amount, even if it carries a debt.
+        if (p.department === 'services' ? !cents(c.amount) : c.current_reading === null) continue;
+        const price =
+          p.department === 'services'
+            ? decimal(cents(rate))
+            : amount(c.previous_reading, Number(c.current_reading), rate);
+        await q.run('UPDATE building_charges SET amount=? WHERE id=?', [price, c.id]);
+      }
+      await q.run('UPDATE building_periods SET rate=?,unit=? WHERE id=?', [rate, unit, p.id]);
+      await verify(q, p.department, null);
+      await log(
+        req.user.id,
+        'building_rate',
+        'تحديث سعر ' +
+          labels[p.department] +
+          ' ' +
+          p.starts +
+          ' من ' +
+          p.rate +
+          ' ' +
+          p.unit +
+          ' إلى ' +
+          rate +
+          ' ' +
+          unit,
+        q
+      );
+    });
+    res.json({ ok: true });
+  });
   route('patch', '/period/:id/charge/:charge', async (req, res) => {
     await db.write(async (q) => {
       const { p, c } = await charge(q, req);
-      await changeReading(q, p, c, req.body || {}, req.user);
+      const b = req.body || {};
+      if (Object.hasOwn(b, 'expected_reading') && b.expected_reading !== c.current_reading)
+        fail(409, 'تغيّرت القراءة، حدّث الكشف أولًا');
+      if (Object.hasOwn(b, 'expected_note') && b.expected_note !== c.note)
+        fail(409, 'تغيّرت الملاحظة، حدّث الكشف أولًا');
+      await changeReading(q, p, c, b, req.user);
     });
     res.json({ ok: true });
   });
   route('post', '/period/:id/charge/:charge/payment', async (req, res) => {
     const b = req.body || {};
-    if (!validAmount(b.amount) || !uuid(b.request_id)) fail(400, 'دفعة غير صحيحة');
+    const allocation = b.allocation ?? 'oldest';
+    if (!validAmount(b.amount) || !uuid(b.request_id) || !['current', 'full', 'oldest'].includes(allocation))
+      fail(400, 'دفعة غير صحيحة');
     await db.write(async (q) => {
       const { p, c } = await charge(q, req);
       const prior = await q.get('SELECT * FROM building_payments WHERE request_id=?', [b.request_id]);
@@ -342,22 +406,42 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         if (
           prior.created_by !== req.user.id ||
           prior.charge_id !== c.id ||
+          prior.allocation !== allocation ||
           cents(prior.amount) !== cents(b.amount)
         )
           fail(409, 'معرف مكرر');
         return;
       }
       const row = (await ledger(q, p.department, c.family_id)).find((r) => r.id === c.id);
+      if (
+        (allocation === 'current' && cents(b.amount) !== cents(row.current_remaining)) ||
+        (allocation === 'full' && cents(b.amount) !== cents(row.remaining)) ||
+        (b.expected_remaining !== undefined && b.expected_remaining !== row.remaining) ||
+        (b.expected_previous !== undefined && b.expected_previous !== row.previous_remaining)
+      )
+        fail(409, 'تغيّر المستحق، حدّث الكشف وراجع المبلغ');
       if (cents(b.amount) > cents(row.remaining)) fail(400, 'الدفعة أكبر من إجمالي المستحق');
       const pay = await q.run(
-        'INSERT INTO building_payments(charge_id,amount,request_id,created_by) VALUES(?,?,?,?)',
-        [c.id, decimal(cents(b.amount)), b.request_id, req.user.id]
+        'INSERT INTO building_payments(charge_id,amount,request_id,created_by,allocation) VALUES(?,?,?,?,?)',
+        [c.id, decimal(cents(b.amount)), b.request_id, req.user.id, allocation]
       );
       await verify(q, p.department, c.family_id);
       await log(
         req.user.id,
         'building_payment',
-        'دفعة #' + pay.insertId + ' بقيمة ' + b.amount + ' ₪ للسجل #' + c.id + ' في ' + labels[p.department],
+        'دفعة #' +
+          pay.insertId +
+          ' بقيمة ' +
+          b.amount +
+          ' ₪ للسجل #' +
+          c.id +
+          ' في ' +
+          labels[p.department] +
+          (allocation === 'current'
+            ? ' للفترة الحالية فقط'
+            : allocation === 'full'
+              ? ' سداد كامل'
+              : ' الأقدم أولًا'),
         q
       );
     });
@@ -415,7 +499,12 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         note,
         req.user.id,
       ]);
-      await log(req.user.id, 'building_reversal', 'عكس الدفعة #' + id + ' بقيمة ' + x.amount + ' ₪ — ' + note, q);
+      await log(
+        req.user.id,
+        'building_reversal',
+        'عكس الدفعة #' + id + ' بقيمة ' + x.amount + ' ₪ — ' + note,
+        q
+      );
     });
     res.json({ ok: true });
   });
@@ -544,19 +633,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     });
     res.json({ ok: true, transaction_id });
   });
-  require('./building-excel')({
-    router,
-    safe,
-    route,
-    check,
-    checkId,
-    managers,
-    lock,
-    fail,
-    log,
-    period,
-    editable,
-    changeReading,
-  });
+  require('./building-excel')({ route, check, checkId, fail, period });
+  require('./reports').register({ route, check, fail, period });
   return router;
 };

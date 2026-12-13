@@ -188,7 +188,6 @@ background:var(--n9)}
 .department-link:hover,.back-link:hover{text-decoration:underline}
 .section-card{border-block-start:3px solid var(--gold)}
 .building-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px;align-items:start}
-.building-grid:has(>.charge-card:only-child){grid-template-columns:minmax(0,520px)}
 .totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px}
 .totals>div{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:white}
 .card .totals>div{background:var(--bg)}
@@ -199,11 +198,7 @@ background:var(--n9)}
 .totals>div:last-child bdi{color:var(--gold2)}
 .period-picker{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
 .period-picker label{flex:1 1 240px}
-.charge-card form,.handover,.family,.statement{display:grid;gap:10px;border-top:1px solid var(--line);margin-top:14px;padding-top:14px;grid-template-columns:minmax(0,1fr)}
-.charge-card .st+form{border:none;padding-top:0}
-.charge-card form button{justify-self:start}
-.charge-card .meter{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:space-between;background:var(--bg);padding:10px;border-radius:10px;color:var(--muted);font-size:13px}
-.meter b{display:block;font-size:15px;color:var(--n9)}
+.handover,.family,.statement{display:grid;gap:10px;border-top:1px solid var(--line);margin-top:14px;padding-top:14px;grid-template-columns:minmax(0,1fr)}
 .status{padding:3px 11px;font-weight:600;border-radius:20px;font-size:13px}
 .status.unpaid,.status.rejected{background:#fff1f2;color:var(--exp)}
 .status.paid,.status.accepted{background:#e8f6ed;color:var(--inc)}
@@ -224,3 +219,115 @@ background:var(--n9)}
  .bottom span{overflow-wrap:anywhere}
 }
 @media(max-width:420px){.building .actions>*{flex:1 1 115px}.building .input{padding-inline:7px}.building .meter{flex-wrap:wrap}}
+
+/* Period register and printable reports */
+.movements,.review-link,.pager{margin-top:14px}
+.movements summary,.finance-export summary{cursor:pointer;color:var(--n9);font-weight:700}
+.finance-export{margin-bottom:14px}
+.movement-totals,.period-context{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;font-size:14px}
+.movement-totals{padding:12px;margin:14px 0;border-radius:10px;background:#f0f5fa}
+.period-context{color:var(--muted);margin:10px 0}
+.account-actions{margin-block:4px}
+.export-buttons{display:flex;flex-wrap:wrap;align-items:center}
+.export-buttons .btn{min-height:42px;gap:6px}
+.export-buttons .inc{color:var(--inc);background:#f4fbf8;border-color:#c6e4d8}
+.export-buttons .exp{color:var(--exp);background:#fff7f7;border-color:#f0d0d3}
+.price-row{border-top:1px solid var(--line);padding-top:10px;align-items:end}
+.price-row label{flex:0 1 160px}
+.price-row span{padding-block:10px;font-size:14px}
+.building .text-action{font:inherit;font-weight:600;color:var(--sky);border:none;background:none;min-height:34px;padding:2px 0}
+.text-action:hover{text-decoration:underline}
+.collection-register{padding:0;overflow:clip}
+.register-filters{display:grid;grid-template-columns:2fr 1fr;gap:10px;padding:14px}
+.register-filters label{min-width:0}
+.register-hint{display:block;padding:0 12px 8px;line-height:1.5}
+.collection-table{border-collapse:collapse;width:100%;font-size:14px;table-layout:fixed;font-variant-numeric:tabular-nums}
+.collection-table thead{background:var(--n9);color:white}
+.collection-table th,.collection-table td{text-align:center;padding:10px 6px;vertical-align:middle}
+.collection-table th:first-child{width:24%;text-align:right;padding-inline-start:15px}
+.collection-table.monthly th:first-child{width:55%}
+.collection-table.weekly th:nth-child(3){width:17%}
+.collection-table.weekly th:last-child{width:14%}
+.family-entry{border-bottom:1px solid var(--line)}
+.family-entry:nth-of-type(even){background:#f8fafc}
+.family-entry:focus-within{background:#eef5fc}
+.family-entry .family-toggle{display:block;text-align:start;color:var(--n9)}
+.family-toggle svg{vertical-align:middle;margin-inline-start:4px}
+.family-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.family-name small,.row-amount small{font-weight:500;display:block}
+.family-name button small{display:inline;color:var(--muted)}
+.family-entry .input{background:white;margin:0}
+.new-reading .input{padding:8px 2px;min-height:41px;text-align:center;direction:ltr;border-color:#b6c5d6}
+.new-reading input::-webkit-inner-spin-button{appearance:none;margin:0}
+.reading-save{display:flex;justify-content:space-evenly;gap:6px}
+.reading-save .text-action:first-child{color:var(--inc);font-weight:700}
+.entry-extra{background:#eef3f9;text-align:start!important;padding:12px!important}
+.entry-extra .period-picker label{flex:1 1 160px;text-align:start}
+.pay-button{border:1px solid transparent;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;gap:4px;font:inherit;font-weight:700;min-height:38px;width:min(100%,105px);padding:4px}
+.pay-button.due{color:#a61b2e;border-color:#efb7bf;background:#fff0f2}
+.pay-button.done{color:white;background:#146b48}
+.pay-button.none{color:var(--muted);background:#e9edf2}
+.row-payment .pay-link{display:block;margin:auto;min-height:26px;font-size:13px;text-decoration:underline}
+.pay-dialog{width:min(400px,94vw);max-height:90dvh;color:var(--text);background:white;border:none;border-radius:16px;padding:20px;box-shadow:0 14px 60px #0a213531}
+.pay-dialog::backdrop{background:#11213480}
+.payment-options{display:grid;gap:10px;margin-top:16px}
+.payment-options .btn{width:100%;flex-wrap:wrap}
+.payment-options .btn small{flex-basis:100%;font-weight:500;color:var(--muted)}
+.payment-options form .btn{margin-top:10px}
+@media(max-width:1050px){
+ .collection-table.weekly{font-size:13px}
+ .collection-table.weekly th,.collection-table.weekly td{padding-inline:4px}
+}
+@media(max-width:740px){
+ .building-tabs{display:flex;flex-wrap:nowrap;gap:3px}
+ .building-tabs button{flex:1 1 auto;justify-content:center;font-size:13px;gap:4px;padding-inline:4px}
+ .building-tabs svg{display:none}
+ .building .price-row label{flex:1 1 90px}
+ .price-row span{padding:0;font-size:13px;flex-basis:100%}
+ .export-buttons{width:100%}
+ .export-buttons .btn{flex:1}
+ .register-filters{padding:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .register-filters .input{font-size:14px;padding:10px 5px}
+ .collection-table{font-size:13px}
+ .collection-table.monthly th:first-child{width:45%}
+ .collection-table.monthly th,.collection-table.monthly td{padding:8px 4px}
+ .collection-table.monthly .family-name{padding-inline-start:9px}
+ .collection-table.weekly,.weekly thead,.weekly tbody,.weekly tr:has(.entry-extra),.weekly .entry-extra{display:block}
+ .weekly thead tr,.weekly .entry-main{display:grid;align-items:center;grid-template-columns:1.2fr 1.12fr 1fr 1fr;grid-template-areas:"family current amount payment" "prior prior usage usage"}
+ .weekly .entry-main td,.weekly .entry-main th,.weekly thead th{width:auto!important;min-width:0;padding:8px 4px}
+ .weekly .family-name,.weekly thead th:first-child{grid-area:family;padding-inline-start:8px}
+ .weekly .new-reading,.weekly thead th:nth-child(3){grid-area:current}
+ .weekly .row-amount,.weekly thead th:nth-child(6){grid-area:amount}
+ .weekly .row-payment,.weekly thead th:last-child{grid-area:payment}
+ .weekly .row-rate,.weekly thead th:is(:nth-child(2),:nth-child(4),:nth-child(5)){display:none}
+ .weekly .prior-reading,.weekly .used-units{color:var(--muted);padding:0 4px 7px!important;font-size:12px}
+ .weekly .prior-reading{grid-area:prior}
+ .weekly .prior-reading:before{content:"السابقة "}
+ .weekly .used-units{grid-area:usage}
+ .weekly .used-units:before{content:"الاستهلاك "}
+ .weekly .new-reading .input{padding-inline:1px}
+ .pay-button{min-height:40px;font-size:12px}
+ .building .entry-extra label{flex-basis:100%}
+ .movements .fgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .movements .input{padding-inline:5px}
+}
+
+@media(max-width:740px){
+ .building:has(.collection-register){gap:10px}
+ .building:has(.collection-register) .building-tabs{padding-bottom:4px}
+ .building:has(.collection-register) .building-tabs button{min-height:38px}
+ .building:has(.collection-register)>.period-picker{gap:6px}
+ .collection-summary{padding:10px}
+ .collection-summary .head{margin-bottom:6px;font-size:13px}
+ .collection-summary .totals{gap:6px}
+ .collection-summary .totals>div{gap:0;padding:5px 9px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center}
+ .collection-summary .totals span{font-size:12px}
+ .collection-summary .totals bdi{font-size:16px}
+ .collection-summary .period-context{margin:4px 0;gap:5px 12px;font-size:13px}
+ .collection-summary .price-row{padding-top:6px;gap:6px}
+ .price-row span{display:none}
+ .collection-summary .price-row .input,.register-filters .input{padding-block:7px}
+ .entry-main .pay-button{min-height:42px}
+ .family-name small{font-size:11px}
+ .register-filters{padding:8px 10px}
+}

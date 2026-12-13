@@ -33,7 +33,7 @@ function validPeriod(d, starts, ends, rate) {
 }
 
 // Walk each subscription exactly once. Opening debt is a seed, never a recurring charge.
-// Payments offset the oldest balance first. Adjustments are never counted as cash.
+// Only explicit current-period payments bypass old debt. Reversals are excluded in ledger().
 function balances(entries) {
   const byFamily = new Map();
   return entries.map((row) => {
@@ -43,6 +43,10 @@ function balances(entries) {
     const due = previous + cents(row.amount) + change;
     const remaining = due - paid;
     if (remaining < 0) throw new RangeError('Overpaid period');
+    const priorNet = Math.max(0, previous + Math.min(0, change));
+    const paidOnPrior = Math.min(paid - cents(row.current_only), priorNet);
+    const priorLeft = priorNet - paidOnPrior;
+    if (paidOnPrior < 0 || priorLeft > remaining) throw new RangeError('Current charge overpaid');
     byFamily.set(row.family_id, remaining);
     const consumption =
       row.current_reading === null
@@ -53,7 +57,9 @@ function balances(entries) {
       previous_due: decimal(previous),
       total_due: decimal(due),
       remaining: decimal(remaining),
-      previous_paid: decimal(Math.min(paid, Math.max(0, previous + Math.min(0, change)))),
+      previous_paid: decimal(paidOnPrior),
+      previous_remaining: decimal(priorLeft),
+      current_remaining: decimal(remaining - priorLeft),
       consumption,
       payment_status: remaining === 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid',
     };
