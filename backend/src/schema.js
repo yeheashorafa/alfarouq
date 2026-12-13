@@ -49,4 +49,15 @@ async function building(connection) {
 async function settlements(connection) {
   await sqlFile(connection, '005-settlements');
 }
-module.exports = { core, building, settlements, tables, coreTables, buildingTables, settlementTables };
+// MySQL commits DDL independently. Probe each column so an interrupted upgrade can resume.
+async function collections(connection) {
+  for (const [table, field, type] of [
+    ['payers', 'account_code', "ENUM('karim_services','karim_water','karim_review') NULL UNIQUE"],
+    ['building_periods', 'unit', "ENUM('m3','kg','month') NOT NULL DEFAULT 'm3'"],
+    ['building_payments', 'allocation', "ENUM('oldest','current','full') NOT NULL DEFAULT 'oldest'"],
+  ]) {
+    const [columns] = await connection.query('SHOW COLUMNS FROM ' + table + ' LIKE ?', [field]);
+    if (!columns.length) await connection.query('ALTER TABLE ' + table + ' ADD COLUMN ' + field + ' ' + type);
+  }
+}
+module.exports = { core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };

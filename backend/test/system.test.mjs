@@ -146,6 +146,9 @@ test(
           Object.entries(snapshot.data).filter(([key]) => !settlementTables.includes(key))
         );
         data.schema_migrations = data.schema_migrations.filter((r) => r.version <= 4);
+        for (const row of data.payers) delete row.account_code;
+        for (const row of data.building_periods) delete row.unit;
+        for (const row of data.building_payments) delete row.allocation;
         assert.equal(Object.keys(data).length, 14);
         await writeFile(
           legacy,
@@ -162,7 +165,7 @@ test(
         await verify();
         const upgraded = await req('admin/backup');
         assert.equal(Object.keys(upgraded.data).length, 18);
-        assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments);
+        assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments.map(r => ({...r, allocation:'oldest'})));
         assert.deepEqual(upgraded.data.transactions, snapshot.data.transactions);
         console.log(
           'Verified legacy 14-table JSON upgrade to 18 tables without overwriting the income or payment'

@@ -13,7 +13,7 @@
     "backup": "node --env-file-if-exists=.env scripts/backup.js",
     "test": "node --test test/*.test.*",
     "test:unit": "node --test test/unit.test.cjs",
-    "test:integration": "node --test test/integration.test.mjs test/building.test.mjs",
+    "test:integration": "node --test test/integration.test.mjs test/building.test.mjs test/collections.test.mjs",
     "test:system": "node --test test/system.test.mjs",
     "test:coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.js --test test/*.test.*",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.js"

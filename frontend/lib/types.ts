@@ -1,9 +1,11 @@
 export type Tx = {
   id: number; type: 'income' | 'expense'; amount: number; date: string; category: string;
   note: string | null; status: 'active' | 'cancelled'; cancel_reason: string | null;
-  payer_id: number; payer_name: string; transfer_id?: number | null; created_by_name?: string | null;
+  payer_id: number; payer_name: string; account_code?: AccountCode; transfer_id?: number | null; created_by_name?: string | null;
 };
-export type Payer = { id: number; name: string; duty: string };
+type AccountCode = 'karim_services' | 'karim_water' | 'karim_review' | null;
+export type Payer = { id: number; name: string; duty: string; account_code?: AccountCode; entries?: number };
+export type Movement = Pick<Tx,'type'|'date'|'category'|'amount'> & { source: string };
 export type Summary = {
   building: string; officer: string; updatedAt: string | null; opening: number;
   income: number; expense: number; balance: number; count: number;
@@ -11,6 +13,7 @@ export type Summary = {
   categories: { name: string; value: number }[];
   payers: (Payer & { received: number; spent: number })[];
   recent: Tx[];
+  movements?: Movement[];
   audit: { id: number; action: string; details: string; author: string | null; at: string }[];
   token?: string;
 };

@@ -1,5 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import PublicMovements from './PublicMovements';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowDownLeft, ArrowUpRight, Receipt, TrendingUp, Wallet } from 'lucide-react';
 import type { Summary } from '@/lib/types';
@@ -89,7 +91,8 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                     <div><h4>{p.name}</h4><span className="tag">{p.duty}</span></div>
                   </div>
                   <div className="st"><span>المستلم</span><b className="inc">{money(p.received)}</b></div>
-                  <div className="st"><span>المصروف</span><b className="exp">{money(p.spent)}</b></div>
+                  <div className="st"><span>{/^أبو [آأا]دم الحلاق$/.test(p.name.trim()) ? 'المصروف لصيانة الخدمات' : 'المصروف'}</span><b className="exp">{money(p.spent)}</b></div>
+                  {p.account_code === 'karim_review' && <Link className="back-link review-link" href="/admin/transactions?review=1">مراجعة الحركات ({p.entries})</Link>}
                 </div>
               );
             })}
@@ -121,6 +124,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
             </div>}
           </section>
 
+          {!showBalance && <PublicMovements rows={d.movements ?? []} />}
           {showBalance && <section className="card" style={{ marginTop: 14 }}>
             <div className="head">
               <h3>آخر الحركات</h3>

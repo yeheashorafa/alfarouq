@@ -6,6 +6,7 @@ import { departmentLabels } from '@/lib/building';
 import { api } from '@/lib/api';
 import type { Payer } from '@/lib/types';
 import { base, type Section, type Run } from '@/lib/operations';
+import { ManagerExports } from '@/components/ReportExports';
 import { Handover, Totals } from '@/components/BuildingSummary';
 import { money } from '@/lib/format';
 import { ArrowLeft, Droplets, Building2 } from 'lucide-react';
@@ -149,6 +150,7 @@ export default function BuildingIndex() {
               </section>
             ))}
           </div>
+          <ManagerExports sections={sections} />
           <section className="card">
             <h3>طلبات بانتظار الاستلام</h3>
             {!total('pending') && <p className="muted">لا توجد طلبات معلّقة.</p>}

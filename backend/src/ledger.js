@@ -3,9 +3,11 @@ const { balances, cents, decimal } = require('./accounting');
 // A single chronological query also retains charges from suspended subscriptions.
 async function ledger(q, department, familyId = null) {
   const rows = await q.all(
-    `SELECT c.*,p.starts,p.ends,p.rate,p.status,p.department,s.opening_due,f.reference_code,
+    `SELECT c.*,p.starts,p.ends,p.rate,p.unit,p.status,p.department,s.opening_due,f.reference_code,
    COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
      WHERE x.charge_id=c.id AND r.payment_id IS NULL),0) AS paid,
+   COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+     WHERE x.charge_id=c.id AND r.payment_id IS NULL AND x.allocation='current'),0) AS current_only,
    COALESCE((SELECT SUM(a.amount) FROM building_adjustments a WHERE a.charge_id=c.id),0) AS adjustment
    FROM building_periods p JOIN building_charges c ON c.period_id=p.id
    JOIN building_subscriptions s ON s.family_id=c.family_id AND s.department=p.department
@@ -62,7 +64,7 @@ async function statement(q, d, id) {
   if (!family) return null;
   const rows = await ledger(q, d, id);
   const payments = await q.all(
-    `SELECT x.id,x.charge_id,p.starts,x.amount,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
+    `SELECT x.id,x.charge_id,p.starts,x.amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
  FROM building_payments x JOIN building_charges c ON c.id=x.charge_id JOIN building_periods p ON p.id=c.period_id JOIN users u ON u.id=x.created_by
  LEFT JOIN building_payment_reversals r ON r.payment_id=x.id LEFT JOIN users v ON v.id=r.created_by
  WHERE p.department=? AND c.family_id=? ORDER BY x.id DESC`,
