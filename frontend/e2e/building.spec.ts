@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { readFile } from 'node:fs/promises';
 const { readSheet } = require('../../backend/src/xlsx');
+test.use({ actionTimeout: 20000 });
 const usersPrefix = 'v2_' + randomBytes(4).toString('hex') + '_';
 const password = randomBytes(20).toString('hex');
 const admin = process.env.QA_ADMIN_PASSWORD!;
@@ -21,7 +22,13 @@ async function exportFile(page: Page, format: 'PDF' | 'Excel') {
   return bytes;
 }
 async function partialPayment(page: Page, ref: string, amount: string) {
-  await page.locator('.family-entry').filter({ hasText: ref }).locator('.pay-button').click();
+  const row = page.locator('.family-entry').filter({ hasText: ref });
+  if (await row.getByText(/دين سابق/).count()) await row.locator('.pay-button').click();
+  else {
+    const name = row.locator('.family-toggle');
+    if ((await name.getAttribute('aria-expanded')) !== 'true') await name.click();
+    await row.getByRole('button', { name: 'تسجيل مبلغ آخر' }).click();
+  }
   await button(page, 'دفع مبلغ آخر').click();
   await page.getByLabel('المبلغ المستلم').fill(amount);
   await button(page, 'تسجيل دفعة').click();
@@ -79,6 +86,14 @@ test.beforeAll(async ({ request }) => {
     expect(result.status()).toBe(201);
   }
 });
+// Keep small, reproducible previews of the isolated test data in the Playwright report.
+async function preview(page: Page, name: string, selector: string) {
+  const target = page.locator(selector);
+  await test
+    .info()
+    .attach(name, { body: await target.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+}
+
 const browserErrors = new WeakMap<Page, string[]>();
 test.afterEach(async ({ page }) => {
   expect(browserErrors.get(page) || []).toEqual([]);
@@ -99,31 +114,34 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
 }) => {
   test.setTimeout(160000);
   await login(page, 'services');
-  await button(page, 'العائلات').click();
+  await expect(page.getByRole('table', { name: 'كشف الشهر' })).toBeVisible();
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
+  await button(page, 'إضافة عائلة').click();
   await page.getByLabel('اسم العائلة').fill('سجل التحصيل الخاص');
+  await page.getByText('رقم الشقة أو دين سابق').click();
   await page.getByLabel('رقم الشقة أو المرجع').fill('S-007');
-  await page.getByLabel('الرصيد السابق').fill('15');
-  await button(page, 'إضافة اشتراك').click();
-  await saved(page, 'تمت إضافة الاشتراك');
+  await page.getByLabel('الدين السابق').fill('15');
+  await button(page, 'حفظ العائلة').click();
+  await saved(page, 'تمت إضافة العائلة');
   await checkWidths(page, 'services subscriptions');
-  await button(page, 'الكشف والتحصيل').click();
-  await page.getByLabel('بداية الفترة').fill('2026-01');
-  await expect(page.getByLabel('الاشتراك الشهري')).toHaveValue('50');
-  await button(page, 'إنشاء الفترة').click();
-  await saved(page, 'تم إنشاء الفترة');
+  await page.getByLabel('الشهر', { exact: true }).fill('2026-01');
+  await expect(page.getByLabel('سعر الخدمات')).toHaveValue('50');
+  await button(page, 'ابدأ الشهر').click();
+  await saved(page, 'تم فتح الشهر');
   const card = page.locator('.family-entry').filter({ hasText: 'S-007' });
+  await expect(page.locator('.collection-table thead th')).toHaveText(['اسم العائلة', 'سعر الخدمات', 'الدفع']);
   await expect(card).toContainText('15 ₪');
   await expect(card).toContainText('50 ₪');
   await partialPayment(page, 'S-007', '20');
   await saved(page, 'تم تسجيل الدفعة');
   await expect(card).toContainText('دفع جزئي');
-  await button(page, 'حفظ وإغلاق الفترة').click();
+  await button(page, 'إنهاء الشهر').click();
   await saved(page);
-  await expect(button(page, 'إعادة فتح الفترة')).toHaveCount(0);
-  await expect(page.getByLabel('بداية الفترة')).toHaveValue('2026-02');
-  await page.getByLabel('الاشتراك الشهري').fill('55');
-  await button(page, 'إنشاء الفترة').click();
-  await saved(page, 'تم إنشاء الفترة');
+  await expect(button(page, 'إعادة فتح الشهر')).toHaveCount(0);
+  await expect(page.getByLabel('الشهر', { exact: true })).toHaveValue('2026-02');
+  await page.getByLabel('سعر الخدمات').fill('55');
+  await button(page, 'ابدأ الشهر').click();
+  await saved(page, 'تم فتح الشهر');
   await expect(card).toContainText('45 ₪');
   await card.locator('.pay-button').click();
   await expect(page.getByRole('dialog')).toContainText('100 ₪');
@@ -143,16 +161,20 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   expect(
     firstSheet.some((r: { values: string[] }) => r.values.includes('S-007') && r.values.includes('100'))
   ).toBeTruthy();
+  await preview(page, 'services', '.sheet-page');
   await checkWidths(page, 'services settled invoice');
   await accessibility(page);
-  await button(page, 'العائلات').click();
+  await page.getByText('المزيد', { exact: true }).click();
+  await button(page, 'إدارة العائلات').click();
   await button(page, 'كشف الحساب').click();
   await expect(page.locator('.statement')).toContainText('120 ₪');
-  await expect(button(page, 'عكس الدفعة')).toHaveCount(0);
+  await expect(button(page, 'إلغاء الدفعة')).toHaveCount(0);
   const data = await downloadSheet(page, 'تنزيل كشف Excel');
   expect(data[2].values[13]).toBe('0');
   await checkWidths(page, 'family statement');
-  await button(page, 'التسليمات').click();
+  await button(page, 'العودة للجدول').click();
+  await page.getByText('المزيد', { exact: true }).click();
+  await button(page, 'تسليم الأموال').click();
   await page.getByLabel('مبلغ التسليم').fill('120');
   await button(page, 'إرسال طلب تسليم').click();
   await saved(page, 'تم إرسال طلب التسليم');
@@ -181,9 +203,15 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   await page.goto('/r/' + after.token);
   await expect(page.getByText('الرصيد الحالي للصندوق')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(
-    /سجل التحصيل الخاص|V2 services|سجل التعديلات|آخر الحركات|المستحقات/
+    /سجل التحصيل الخاص|V2 services|سجل التعديلات|المستحقات|عملية تجريبية قديمة/
   );
+  await expect(page.getByRole('heading', { name: 'آخر الحركات' })).toBeVisible();
   const movements = page.getByRole('table', { name: 'الحركات المالية' });
+  await page
+    .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
+    .selectOption({ label: 'أبو مصعب صبح' });
+  await expect(movements).toContainText('أبو مصعب صبح');
+  await expect(movements).not.toContainText('غير مصنّف');
   await expect(movements).toContainText('تسليم الخدمات');
   await page.getByLabel('نوع الحركة').selectOption('expense');
   await expect(movements).toHaveCount(0);
@@ -200,40 +228,58 @@ for (const d of ['water_internal', 'water_external']) {
   test(d + ' weekly workflow: authentication, usage, part payment and next meter', async ({ page }) => {
     test.setTimeout(100000);
     await login(page, d);
-    await button(page, 'العائلات').click();
+    await expect(page.getByRole('table', { name: 'كشف الأسبوع' })).toBeVisible();
+    await expect(page.locator('input[type=file]')).toHaveCount(0);
+    await button(page, 'إضافة عائلة').click();
     const ref = d === 'water_internal' ? 'I-22' : 'E-22';
     await page.getByLabel('اسم العائلة').fill('اشتراك عداد');
+    await page.getByText('رقم الشقة أو دين سابق').click();
     await page.getByLabel('رقم الشقة أو المرجع').fill(ref);
-    await page.getByLabel('القراءة الأولية').fill('10.125');
-    await button(page, 'إضافة اشتراك').click();
-    await saved(page, 'تمت إضافة الاشتراك');
-    await button(page, 'الكشف والتحصيل').click();
-    await page.getByLabel('بداية الفترة').fill('2026-04-01');
+    await page.getByLabel('قراءة العداد السابقة').fill('10.125');
+    await button(page, 'حفظ العائلة').click();
+    await saved(page, 'تمت إضافة العائلة');
+    await page.getByLabel('بداية الأسبوع').fill('2026-04-01');
     await page.getByLabel('سعر الكوب').fill('2');
-    await button(page, 'إنشاء الفترة').click();
-    await saved(page, 'تم إنشاء الفترة');
+    await button(page, 'ابدأ الأسبوع').click();
+    await saved(page, 'تم فتح الأسبوع');
     const card = page.locator('.family-entry').filter({ hasText: ref });
+    await expect(page.locator('.collection-table thead th')).toHaveText([
+      'اسم العائلة',
+      'السابقة',
+      'القراءة',
+      'الاستهلاك',
+      'سعر الكوب',
+      'المبلغ',
+      'الدفع',
+    ]);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(card.getByLabel('القراءة الحالية')).toBeInViewport();
+    await expect(card.locator('.pay-button')).toBeInViewport();
     await page.getByLabel('سعر الكوب').fill('3');
-    await expect(button(page,'تصدير Excel')).toBeDisabled();
-    await button(page,'تطبيق على الجميع').click();
-    await saved(page,'تم تطبيق السعر على الكشف');
+    await expect(button(page, 'تصدير Excel')).toBeDisabled();
+    await button(page, 'تطبيق على الجميع').click();
+    await saved(page, 'تم تطبيق السعر على الكشف');
     await card.getByLabel('القراءة الحالية').fill('12.250');
-    await expect(button(page,'تصدير PDF')).toBeDisabled();
+    await expect(button(page, 'تصدير PDF')).toBeDisabled();
     await card.locator('.family-toggle').click();
     await card.getByLabel('ملاحظات').fill('تجربة القراءة');
-    await card.getByRole('button', { name: 'حفظ السجل' }).click();
+    await card.getByRole('button', { name: 'حفظ التغييرات' }).click();
     await saved(page);
     await expect(card).toContainText('6.38 ₪');
     await expect(card).toContainText('2.125');
+    if ((await card.locator('.family-toggle').getAttribute('aria-expanded')) === 'true') {
+      await card.locator('.family-toggle').click();
+    }
+    await preview(page, d + '-mobile', '.sheet-page');
     await partialPayment(page, ref, '2');
     await saved(page, 'تم تسجيل الدفعة');
     await checkWidths(page, d + ' partial payment');
     await accessibility(page);
-    await button(page, 'حفظ وإغلاق الفترة').click();
+    await button(page, 'إنهاء الأسبوع').click();
     await saved(page);
-    await expect(page.getByLabel('بداية الفترة')).toHaveValue('2026-04-08');
-    await button(page, 'إنشاء الفترة').click();
-    await saved(page, 'تم إنشاء الفترة');
+    await expect(page.getByLabel('بداية الأسبوع')).toHaveValue('2026-04-08');
+    await button(page, 'ابدأ الأسبوع').click();
+    await saved(page, 'تم فتح الأسبوع');
     await expect(card).toContainText('4.38 ₪');
     await expect(card).toContainText('12.250');
     await expect(page.locator('input[type=file]')).toHaveCount(0);
@@ -257,32 +303,35 @@ test('admin adds a family manually, exports the selected departments, applies su
   await login(page, 'admin');
   await page.goto(ops + 'services');
   await expect(page.locator('input[type=file]')).toHaveCount(0);
-  await button(page, 'العائلات').click();
+  await expect(page.getByRole('table', { name: 'كشف الشهر' })).toBeVisible();
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
+  await button(page, 'إضافة عائلة').click();
   await page.getByLabel('اسم العائلة').fill('تجربة يدوية');
+  await page.getByText('رقم الشقة أو دين سابق').click();
   await page.getByLabel('رقم الشقة أو المرجع').fill('X-99');
-  await page.getByLabel('الرصيد السابق').fill('25');
-  await button(page, 'إضافة اشتراك').click();
-  await saved(page, 'تمت إضافة الاشتراك');
-  await button(page, 'الكشف والتحصيل').click();
-  if (await button(page, 'إنشاء الفترة').count()) {
-    await button(page, 'إنشاء الفترة').click();
-    await saved(page, 'تم إنشاء الفترة');
+  await page.getByLabel('الدين السابق').fill('25');
+  await button(page, 'حفظ العائلة').click();
+  await saved(page, 'تمت إضافة العائلة');
+  if (await button(page, 'ابدأ الشهر').count()) {
+    await button(page, 'ابدأ الشهر').click();
+    await saved(page, 'تم فتح الشهر');
   }
   const card = page.locator('.family-entry').filter({ hasText: 'X-99' });
   await card.locator('.family-toggle').click();
-  await card.getByText('تسوية أو دعم').click();
-  await card.getByLabel('مبلغ التسوية').fill('5');
-  await card.getByLabel('سبب التسوية').fill('مساهمة اختبار');
-  await card.getByRole('button', { name: 'تسجيل تسوية' }).click();
-  await saved(page, 'تم تسجيل تسوية غير نقدية');
+  await card.getByText('تعديل المبلغ').click();
+  await card.getByLabel('مبلغ التعديل').fill('5');
+  await card.getByLabel('سبب التعديل').fill('مساهمة اختبار');
+  await card.getByRole('button', { name: 'حفظ التعديل' }).click();
+  await saved(page, 'تم تعديل المبلغ');
   await expect(card).toContainText('-5 ₪');
   await partialPayment(page, 'X-99', '2');
   await saved(page, 'تم تسجيل الدفعة');
-  await button(page, 'العائلات').click();
+  await page.getByText('المزيد', { exact: true }).click();
+  await button(page, 'إدارة العائلات').click();
   const f = page.locator('.family').filter({ hasText: 'X-99' });
   await f.getByRole('button', { name: 'كشف الحساب' }).click();
-  await f.getByRole('button', { name: 'عكس الدفعة' }).click();
-  await saved(page, 'تم عكس الدفعة');
+  await f.getByRole('button', { name: 'إلغاء الدفعة' }).click();
+  await saved(page, 'تم إلغاء الدفعة');
   await expect(f).toContainText('تصحيح الدفعة');
   await expect(f).toContainText('مساهمة اختبار');
   await page.goto('/admin/building');
@@ -303,46 +352,104 @@ test('admin adds a family manually, exports the selected departments, applies su
   await checkWidths(page, 'admin accounts');
 });
 
-test('finance moves an entry between accounts without duplicating cash and exports the chosen dates', async ({page}) => {
+test('finance moves an entry between accounts without duplicating cash and exports the chosen dates', async ({
+  page,
+}) => {
   test.setTimeout(100000);
   await login(page, 'finance');
   const summary = async () => (await page.request.get('/api/admin/summary')).json();
   const initial = await summary();
   await page.goto('/admin/transactions');
-  await page.getByLabel('مسؤول الدفع', {exact:true}).selectOption({label:'أبو كريم الشرفا خدمات'});
-  await page.getByLabel('البند', {exact:true}).selectOption({label:'خدمات'});
+  await page
+    .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
+    .selectOption({ label: 'أبو كريم الشرفا خدمات' });
+  await page.getByLabel('البند', { exact: true }).selectOption({ label: 'خدمات' });
   await page.getByLabel('المبلغ (₪)').fill('40');
-  await page.getByLabel('التاريخ', {exact:true}).fill('2026-08-14');
+  await page.getByLabel('التاريخ', { exact: true }).fill('2026-08-14');
   await page.getByLabel('ملاحظة داخلية').fill('تجربة تصنيف البند المالي');
   await button(page, 'حفظ الحركة').click();
-  const entry = page.getByRole('row').filter({hasText:'تجربة تصنيف البند المالي'});
+  const entry = page.getByRole('row').filter({ hasText: 'تجربة تصنيف البند المالي' });
   await expect(entry).toContainText('أبو كريم الشرفا خدمات');
-  await entry.getByRole('button',{name:'نقل إلى مياه'}).click();
+  await entry.getByRole('button', { name: 'نقل إلى مياه' }).click();
   await expect(entry).toContainText('أبو كريم الشرفا مياه');
   await page.reload();
   await expect(entry).toContainText('أبو كريم الشرفا مياه');
   const corrected = await summary();
   expect(corrected.count).toBe(initial.count + 1);
   expect(corrected.balance).toBeCloseTo(initial.balance + 40);
-  const received = (s: typeof initial, key:string) =>
-    s.payers.find((p:{account_code:string}) => p.account_code === key).received;
-  expect(received(corrected,'karim_water')).toBe(received(initial,'karim_water') + 40);
-  expect(received(corrected,'karim_services')).toBe(received(initial,'karim_services'));
+  const received = (s: typeof initial, key: string) =>
+    s.payers.find((p: { account_code: string }) => p.account_code === key).received;
+  expect(received(corrected, 'karim_water')).toBe(received(initial, 'karim_water') + 40);
+  expect(received(corrected, 'karim_services')).toBe(received(initial, 'karim_services'));
   await page.getByText('تصدير الحركات حسب مسؤول الدفع والفترة').click();
-  await page.getByLabel('حساب التصدير').selectOption({label:'أبو كريم الشرفا مياه'});
+  await page.getByLabel('حساب التصدير').selectOption({ label: 'أبو كريم الشرفا مياه' });
   await page.getByLabel('من تاريخ').fill('2026-08-14');
   await page.getByLabel('إلى تاريخ').fill('2026-08-14');
-  const sheet = readSheet(await exportFile(page,'Excel'));
+  const sheet = readSheet(await exportFile(page, 'Excel'));
   expect(sheet[3].values[0]).toBe('أبو كريم الشرفا مياه');
   expect(sheet[3].values[4]).toBe('40');
-  await exportFile(page,'PDF');
-  await page.getByLabel('حساب التصدير').selectOption({label:'أبو كريم الشرفا خدمات'});
-  const other = readSheet(await exportFile(page,'Excel'));
-  expect(other.some((row:{values:string[]}) => row.values.includes('تجربة تصنيف البند المالي'))).toBe(false);
+  await exportFile(page, 'PDF');
+  await page.getByLabel('حساب التصدير').selectOption({ label: 'أبو كريم الشرفا خدمات' });
+  const other = readSheet(await exportFile(page, 'Excel'));
+  expect(other.some((row: { values: string[] }) => row.values.includes('تجربة تصنيف البند المالي'))).toBe(
+    false
+  );
   await page.goto('/admin');
-  await expect(page.getByText('المصروف لصيانة الخدمات',{exact:true})).toBeVisible();
-  await page.goto('/r/'+corrected.token);
+  await expect(page.getByText('المصروف لصيانة الخدمات', { exact: true })).toBeVisible();
+  await page.goto('/r/' + corrected.token);
   await page.getByLabel('بحث في الحركات').fill('2026-08-14');
-  await expect(page.getByRole('table',{name:'الحركات المالية'})).toContainText('40 ₪');
-  await expect(page.locator('body')).not.toContainText(/تجربة تصنيف البند المالي|أبو كريم/);
+  await expect(page.getByRole('table', { name: 'الحركات المالية' })).toContainText('40 ₪');
+  await expect(page.locator('body')).not.toContainText(/تجربة تصنيف البند المالي|V2 finance/);
+  const payer = page.getByRole('combobox', { name: 'مسؤول الدفع', exact: true });
+  await payer.selectOption({ label: 'أبو كريم الشرفا مياه' });
+  await expect(page.getByRole('table', { name: 'الحركات المالية' })).toContainText('أبو كريم الشرفا مياه');
+  await expect(page.locator('.movement-totals')).toContainText('الصافي 40 ₪');
+  await preview(page, 'member-movements', '.movements');
+  await button(page, 'مسح الفلاتر').click();
+  await payer.selectOption({ label: 'أبو مصعب صبح' });
+  await expect(page.getByRole('table', { name: 'الحركات المالية' })).not.toContainText('أبو كريم الشرفا مياه');
+  await expect(page.locator('.movement-totals')).toContainText('الصافي 120 ₪');
+});
+
+test('review link, card and button disappear after the last classification', async ({ page }) => {
+  await login(page, 'finance');
+  const before = await (await page.request.get('/api/admin/summary')).json();
+  await page.getByRole('link', { name: 'مراجعة الحركات (1)' }).click();
+  await expect(page.getByRole('heading', { name: 'حركات أبو كريم بحاجة لمراجعة' })).toBeVisible();
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'عملية تجريبية قديمة' })
+    .getByRole('button', { name: 'خدمات', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { name: 'كل الحركات' })).toBeVisible();
+  await expect(button(page, 'بحاجة لمراجعة')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/admin\/transactions$/);
+  await page.goto('/admin');
+  await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا خدمات' })).toBeVisible();
+  await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا مياه' })).toBeVisible();
+  await expect(page.locator('.payer').filter({ hasText: 'بحاجة لمراجعة' })).toHaveCount(0);
+  await page
+    .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
+    .selectOption({ label: 'أبو كريم الشرفا خدمات' });
+  await expect(page.locator('.movements table')).toContainText('عملية تجريبية قديمة');
+  await expect(page.locator('.movements table')).not.toContainText('أبو كريم الشرفا مياه');
+  const after = await (await page.request.get('/api/admin/summary')).json();
+  expect(after.balance).toBe(before.balance);
+  expect(after.count).toBe(before.count);
+});
+
+test('a single tap pays a family without prior debt and survives reload', async ({ page }) => {
+  await login(page, 'services');
+  await button(page, 'إضافة عائلة').click();
+  await page.getByLabel('اسم العائلة').fill('دفع مباشر');
+  await button(page, 'حفظ العائلة').click();
+  await saved(page, 'تمت إضافة العائلة');
+  const row = page.locator('.family-entry').filter({ hasText: 'دفع مباشر' });
+  await expect(row.locator('.pay-button')).toHaveText('لم يدفع');
+  await row.locator('.pay-button').click();
+  await saved(page, 'تم تسجيل الدفعة');
+  await expect(row.locator('.pay-button')).toHaveClass(/done/);
+  await page.reload();
+  await expect(row.locator('.pay-button')).toHaveText('دفع');
+  await expect(row.locator('.pay-button')).toBeDisabled();
 });

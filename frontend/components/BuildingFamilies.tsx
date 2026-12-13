@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Department } from '@/lib/types';
 import { base, path, type Family, type Person, type Statement, type Run } from '@/lib/operations';
 import { money, fmtDate, fmtDateTime } from '@/lib/format';
@@ -8,25 +8,15 @@ import { Totals } from './BuildingSummary';
 type Props = {
   department: Department;
   families: Family[];
-  directory: Person[];
   admin: boolean;
   manager: boolean;
   busy: boolean;
   run: Run;
 };
-export default function BuildingFamilies({
-  department: d,
-  families,
-  directory,
-  admin,
-  manager,
-  busy,
-  run,
-}: Props) {
+export default function BuildingFamilies({ department: d, families, admin, manager, busy, run }: Props) {
   const services = d === 'services',
     url = base + '/' + d + '/families';
-  const [existing, setExisting] = useState(''),
-    [search, setSearch] = useState(''),
+  const [search, setSearch] = useState(''),
     [account, setAccount] = useState<number | null>(null);
   const [edit, setEdit] = useState<Family | null>(null);
   const [statement, setStatement] = useState<Statement | null>(null),
@@ -50,95 +40,10 @@ export default function BuildingFamilies({
   return (
     <div className="building-block">
       <section className="card">
-        <h3>إضافة اشتراك</h3>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const form = e.currentTarget;
-            const data = new FormData(form);
-            const body = {
-              ...(existing
-                ? { family_id: Number(existing) }
-                : { name: data.get('name'), reference_code: data.get('ref') }),
-              initial_reading: Number(data.get('initial') || 0),
-              opening_due: Number(data.get('opening')),
-              active: !data.has('excluded'),
-            };
-            if (await run(() => api(url, { body }), 'تمت إضافة الاشتراك')) {
-              form.reset();
-              setExisting('');
-              setSearch('');
-            }
-          }}
-        >
-          {d !== 'water_external' && (
-            <label>
-              من عائلات العمارة
-              <select className="input" value={existing} onChange={(e) => setExisting(e.target.value)}>
-                <option value="">إضافة عائلة جديدة</option>
-                {directory.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name} {f.reference_code}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="fgrid">
-            {!existing && (
-              <>
-                <label>
-                  اسم العائلة
-                  <input className="input" name="name" maxLength={120} required />
-                </label>
-                <label>
-                  رقم الشقة أو المرجع
-                  <input name="ref" className="input" maxLength={60} />
-                </label>
-              </>
-            )}
-            {!services && (
-              <label>
-                القراءة الأولية
-                <input
-                  className="input"
-                  name="initial"
-                  type="number"
-                  min="0"
-                  max="10000000000"
-                  step=".001"
-                  defaultValue="0"
-                  required
-                />
-              </label>
-            )}
-            <label>
-              الرصيد السابق
-              <input
-                className="input"
-                name="opening"
-                type="number"
-                min="0"
-                step=".01"
-                max="10000000"
-                defaultValue="0"
-                required
-              />
-            </label>
-          </div>
-          <label className="check">
-            <input name="excluded" type="checkbox" /> استثناء من الاشتراك مع الاحتفاظ بالرصيد
-          </label>
-          <button className="btn gold" disabled={busy}>
-            إضافة اشتراك
-          </button>
-        </form>
-      </section>
-      <section className="card">
-        <h3>الاشتراكات ({families.length})</h3>
-        <p className="muted">يبدأ الإيقاف والتفعيل من الفترة التالية. تبقى المستحقات السابقة قابلة للسداد.</p>
+        <h3>العائلات ({families.length})</h3>
+        <p className="muted">أي تغيير في الاشتراك يبدأ من الكشف القادم. يمكن تسديد الديون القديمة في أي وقت.</p>
         <label>
-          بحث بالاسم أو المرجع
+          بحث بالاسم أو رقم الشقة
           <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         {families
@@ -229,6 +134,7 @@ export default function BuildingFamilies({
                           className="input"
                           required
                           type="number"
+                          lang="en"
                           min="0"
                           max="10000000000"
                           step=".001"
@@ -238,11 +144,12 @@ export default function BuildingFamilies({
                       </label>
                     )}
                     <label>
-                      تصحيح الرصيد الافتتاحي
+                      تصحيح الدين السابق
                       <input
                         className="input"
                         required
                         type="number"
+                        lang="en"
                         min="0"
                         max="10000000"
                         step=".01"
@@ -324,7 +231,7 @@ export default function BuildingFamilies({
                           </span>
                           {p.reversal ? (
                             <span className="exp">
-                              عكسها {p.reversed_by} — {p.reversal}
+                              ألغاها {p.reversed_by} — {p.reversal}
                             </span>
                           ) : (
                             manager &&
@@ -334,15 +241,16 @@ export default function BuildingFamilies({
                                 className="btn sm ghost"
                                 disabled={busy}
                                 onClick={() => {
-                                  const reason = prompt('سبب عكس الدفعة رقم ' + p.id + ' دون حذفها');
+                                  const reason = prompt('سبب إلغاء الدفعة رقم ' + p.id);
                                   if (reason)
                                     void run(
-                                      () => api(path(c) + '/payment/' + p.id + '/reverse', { body: { reason } }),
-                                      'تم عكس الدفعة'
+                                      () =>
+                                        api(path(c) + '/payment/' + p.id + '/reverse', { body: { reason } }),
+                                      'تم إلغاء الدفعة'
                                     );
                                 }}
                               >
-                                عكس الدفعة
+                                إلغاء الدفعة
                               </button>
                             )
                           )}
@@ -364,5 +272,130 @@ export default function BuildingFamilies({
         {!families.length && <p className="muted">أضف أول عائلة لبدء التحصيل.</p>}
       </section>
     </div>
+  );
+}
+
+export function AddFamily({
+  department,
+  directory,
+  busy,
+  run,
+  error,
+  close,
+}: Pick<Props, 'department' | 'busy' | 'run'> & { directory: Person[]; error: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [existing, choose] = useState('');
+  const [attempted, attempt] = useState(false);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      className="pay-dialog add-family"
+      aria-labelledby="add-title"
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <h3 id="add-title">إضافة عائلة</h3>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          attempt(true);
+          const fields = new FormData(e.currentTarget);
+          const body = {
+            ...(existing
+              ? { family_id: Number(existing) }
+              : { name: fields.get('name'), reference_code: fields.get('ref') || '' }),
+            initial_reading: Number(fields.get('initial') || 0),
+            opening_due: Number(fields.get('opening') || 0),
+            active: !fields.has('excluded'),
+          };
+          if (await run(() => api(base + '/' + department + '/families', { body }), 'تمت إضافة العائلة'))
+            close();
+        }}
+      >
+        {attempted && error && (
+          <p className="alert err" role="alert">
+            {error}
+          </p>
+        )}
+        {department !== 'water_external' && !!directory.length && (
+          <label>
+            من عائلات العمارة
+            <select className="input" value={existing} onChange={(e) => choose(e.target.value)}>
+              <option value="">كتابة اسم جديد</option>
+              {directory.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} {f.reference_code}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!existing && (
+          <label>
+            اسم العائلة
+            <input className="input" name="name" maxLength={120} required pattern=".*\S.*" />
+          </label>
+        )}
+        {department !== 'services' && (
+          <label>
+            قراءة العداد السابقة
+            <input
+              className="input"
+              name="initial"
+              type="number"
+              lang="en"
+              inputMode="decimal"
+              min="0"
+              max="10000000000"
+              step=".001"
+              defaultValue="0"
+              required
+            />
+          </label>
+        )}
+        <details>
+          <summary>{existing ? 'دين سابق أو استثناء' : 'رقم الشقة أو دين سابق'}</summary>
+          {!existing && (
+            <label>
+              رقم الشقة أو المرجع
+              <input name="ref" className="input" maxLength={60} />
+            </label>
+          )}
+          <label>
+            الدين السابق (₪)
+            <input
+              className="input"
+              name="opening"
+              type="number"
+              lang="en"
+              inputMode="decimal"
+              min="0"
+              step=".01"
+              max="10000000"
+              defaultValue="0"
+            />
+          </label>
+          <label className="check">
+            <input name="excluded" type="checkbox" />
+            لا تحسب رسومًا جديدة لهذه العائلة
+          </label>
+        </details>
+        <div className="actions">
+          <button className="btn gold" disabled={busy}>
+            حفظ العائلة
+          </button>
+          <button className="btn ghost" disabled={busy} type="button" onClick={close}>
+            إلغاء
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }

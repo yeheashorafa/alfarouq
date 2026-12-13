@@ -5,7 +5,7 @@ export type Tx = {
 };
 type AccountCode = 'karim_services' | 'karim_water' | 'karim_review' | null;
 export type Payer = { id: number; name: string; duty: string; account_code?: AccountCode; entries?: number };
-export type Movement = Pick<Tx,'type'|'date'|'category'|'amount'> & { source: string };
+export type Movement = Pick<Tx,'type'|'date'|'category'|'amount'> & { source: string; payer: string; note?: string };
 export type Summary = {
   building: string; officer: string; updatedAt: string | null; opening: number;
   income: number; expense: number; balance: number; count: number;

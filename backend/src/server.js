@@ -121,6 +121,7 @@ route(app, 'post', '/api/auth/password', auth, async (req, res) => {
 const number = value => Number(value ?? 0);
 const minor = value => Math.round(number(value) * 100);
 const money = cents => cents / 100;
+const { sharedPayer } = require('./payer-accounts');
 const transactionSelect = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name FROM transactions t JOIN payers p ON p.id=t.payer_id';
 const amounts = rows => rows.map(row => ({ ...row, amount: number(row.amount) }));
 
@@ -138,18 +139,23 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
   });
   const categories = (await q.all("SELECT category AS name,SUM(amount) AS value FROM transactions WHERE status='active' AND type='expense' GROUP BY category ORDER BY value DESC"))
     .map(row => ({ ...row, value: number(row.value) }));
+  // Redact free text and custom payer names on the server before sharing.
+  const safeNames = new Set(['تعبئة مياه','خدمات','صيانة','كهرباء','نظافة','حارس العمارة','أخرى']);
+  const safeCategory = name => name === 'كهرباء الدرج' ? 'كهرباء' : safeNames.has(name) ? name : 'أخرى';
+  const entries = await q.all(
+    `SELECT t.type,t.amount,t.date,t.category,b.department,p.name,p.account_code${publicOnly ? '' : ',t.note'}
+     FROM transactions t JOIN payers p ON p.id=t.payer_id
+     LEFT JOIN building_transfers b ON b.transaction_id=t.id
+     WHERE t.status='active' ORDER BY t.date DESC,t.id DESC`
+  );
+  const movements = entries.map(t => ({
+    date: t.date, type: t.type, amount: number(t.amount),
+    category: publicOnly ? safeCategory(t.category) : t.category,
+    payer: publicOnly ? sharedPayer(t.account_code, t.name) : t.name,
+    source: ({services:'تسليم الخدمات',water_internal:'تسليم المياه الداخلية',water_external:'تسليم المياه الخارجية'})[t.department] || 'حركة يدوية',
+    ...(!publicOnly && t.note ? {note: t.note} : {})
+  }));
   if (publicOnly) {
-    // Public output is an allowlist. Custom category labels can contain names or notes.
-    const safeNames = new Set(['تعبئة مياه','خدمات','صيانة','كهرباء','نظافة','حارس العمارة','أخرى']);
-    const safeCategory = name => name === 'كهرباء الدرج' ? 'كهرباء' : safeNames.has(name) ? name : 'أخرى';
-    const entries = await q.all(
-      "SELECT t.type,t.amount,t.date,t.category,b.department FROM transactions t LEFT JOIN building_transfers b ON b.transaction_id=t.id WHERE t.status='active' ORDER BY t.date DESC,t.id DESC"
-    );
-    // Never send user-entered notes, raw categories, names, or internal identifiers to members.
-    const movements = entries.map(t => ({
-      date:t.date, type:t.type, amount:number(t.amount), category:safeCategory(t.category),
-      source:({services:'تسليم الخدمات',water_internal:'تسليم المياه الداخلية',water_external:'تسليم المياه الخارجية'})[t.department] || 'حركة يدوية'
-    }));
     const sums = new Map();
     for (const {name,value} of categories) {
       const key = safeCategory(name);
@@ -170,7 +176,7 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
   return {
     building: await getS('building', q), officer: await getS('officer', q), updatedAt: audit[0]?.at || null,
     opening: money(opening), income: money(income), expense: money(expense), balance: money(opening + income - expense), count,
-    monthly, categories, payers, recent, audit
+    monthly, categories, payers, movements, recent, audit
   };
 }
 route(app, 'get', '/api/public/:token', async (req, res) => {
@@ -212,7 +218,8 @@ route(admin, 'get', '/transactions', async (req, res) => {
   if (next) filters.push('(t.date<? OR (t.date=? AND t.id<?))');
   const rows=await db.all(transactionDetails+(filters.length?' WHERE '+filters.join(' AND '):'')+
     ' ORDER BY t.date DESC,t.id DESC LIMIT 501',next?[date,date,Number(id)]:[]);
-  res.json({list:amounts(rows.slice(0,500)),hasMore:rows.length>500});
+  const pending = await db.get("SELECT 1 AS found FROM transactions t JOIN payers p ON p.id=t.payer_id WHERE p.account_code='karim_review' AND t.status='active' LIMIT 1");
+  res.json({list:amounts(rows.slice(0,500)),hasMore:rows.length>500,hasReview:!!pending});
 });
 route(admin, 'get', '/reports/transactions', async (req,res) => {
   if(!['finance','admin'].includes(req.user.role))return bad(res,'للمدير والمسؤول المالي فقط',403);

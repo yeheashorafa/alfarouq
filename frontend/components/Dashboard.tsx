@@ -1,11 +1,11 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import Link from 'next/link';
 import PublicMovements from './PublicMovements';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowDownLeft, ArrowUpRight, Receipt, TrendingUp, Wallet } from 'lucide-react';
 import type { Summary } from '@/lib/types';
-import { fmtDate, fmtDateTime, money, monthName } from '@/lib/format';
+import { fmtDateTime, money, monthName } from '@/lib/format';
 
 const PAL = ['var(--n9)', 'var(--sky)', 'var(--gold)', 'var(--inc)', 'var(--warning)', 'var(--exp)'];
 const tip = { background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12, direction: 'rtl' as const };
@@ -20,11 +20,14 @@ function Kpi({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: 
 }
 
 export default function Dashboard({ d, showBalance = false }: { d: Summary; showBalance?: boolean }) {
-  const [f, setF] = useState<'all' | 'income' | 'expense'>('all');
   const series = useMemo(() => d.monthly.map((m) => ({ ...m, label: `${monthName(m.month)} ${m.month.slice(0,4)}` })), [d.monthly]);
   const cur = d.monthly[d.monthly.length - 1];
   const catTotal = d.categories.reduce((s, c) => s + c.value, 0);
-  const rows = d.recent.filter((t) => f === 'all' || t.type === f);
+  // Compatible with an older private API during a rolling deployment.
+  const rows = d.movements ?? d.recent.filter(t => t.status === 'active').map(t => ({
+    type: t.type, date: t.date, amount: t.amount, category: t.category, source: '—',
+    payer: t.payer_name, note: t.note || undefined
+  }));
   const empty = d.monthly.length === 0;
 
   return (
@@ -37,6 +40,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
         <Kpi tone="navy" icon={<Receipt size={22} />} label="عدد الحركات" value={String(d.count)} sub="الحركات الفعّالة" />
       </section>
 
+      <PublicMovements rows={rows} />
       {empty ? (
         <div className="card empty">لا توجد حركات مسجلة بعد. ستظهر هنا الأرقام والرسوم فور إضافة أول حركة.</div>
       ) : (
@@ -83,7 +87,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
           </section>
 
           {showBalance && <section className="row r3">
-            {d.payers.map((p) => {
+            {d.payers.filter(p => p.account_code !== 'karim_review' || Number(p.entries) > 0).map((p) => {
               return (
                 <div className="card payer" key={p.id}>
                   <div className="ph">
@@ -124,31 +128,6 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
             </div>}
           </section>
 
-          {!showBalance && <PublicMovements rows={d.movements ?? []} />}
-          {showBalance && <section className="card" style={{ marginTop: 14 }}>
-            <div className="head">
-              <h3>آخر الحركات</h3>
-              <div className="seg sm">
-                {([['all', 'الكل'], ['income', 'مدخولات'], ['expense', 'مصروفات']] as const).map(([k, l]) => (
-                  <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>
-                ))}
-              </div>
-            </div>
-            <table className="tbl">
-              <thead><tr><th>التاريخ</th><th>النوع</th><th>البيان</th><th>المسؤول</th><th>المبلغ</th></tr></thead>
-              <tbody>
-                {rows.map((t) => (
-                  <tr key={t.id} className={t.status === 'cancelled' ? 'x' : ''}>
-                    <td data-label="التاريخ">{fmtDate(t.date)}</td>
-                    <td data-label="النوع"><span className={`chip ${t.type === 'income' ? 'i' : 'e'}`}>{t.type === 'income' ? 'مدخول' : 'مصروف'}</span></td>
-                    <td data-label="البيان">{t.note || t.category}{t.status === 'cancelled' && <small className="muted"> — ملغاة: {t.cancel_reason}</small>}</td>
-                    <td data-label="المسؤول">{t.payer_name}</td>
-                    <td data-label="المبلغ"><b className={t.type === 'income' ? 'inc' : 'exp'}>{t.type === 'income' ? '+' : '−'}{money(t.amount)}</b></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>}
         </>
       )}
     </>

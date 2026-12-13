@@ -13,7 +13,16 @@ export default function Overview() {
   const [error, setError] = useState('');
   const [d, setD] = useState<Summary | null>(null);
   const load = () => { setError(''); api<Summary>('/api/admin/summary').then(setD).catch((e) => setError(e.message || 'تعذر تحميل البيانات')); };
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    // A reviewer may have moved the last pending transaction in a different tab.
+    window.addEventListener('focus', load);
+    window.addEventListener('pageshow', load);
+    return () => {
+      window.removeEventListener('focus', load);
+      window.removeEventListener('pageshow', load);
+    };
+  }, []);
   if (error) return <div className="card" role="alert"><p>{error}</p><button className="btn gold" onClick={load}>إعادة المحاولة</button></div>;
   if (!d) return <div className="center"><div className="spinner" /></div>;
   return (

@@ -4,6 +4,7 @@ import { fmtDate, money } from '@/lib/format';
 
 const defaults = {
   type: '',
+  payer: '',
   category: '',
   source: '',
   from: '',
@@ -13,10 +14,13 @@ const defaults = {
   search: '',
   sort: 'date-desc',
 };
-const pageSize = 25;
+const pageSize = 8;
 
 export default function PublicMovements({ rows }: { rows: Movement[] }) {
   const [f, set] = useState(defaults);
+  const payers = [...new Set(rows.map((r) => r.payer).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b, 'ar')
+  );
   const [page, go] = useState(0);
   const bind = (key: keyof typeof defaults) => ({
     value: f[key],
@@ -30,6 +34,7 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
     (r) =>
       !invalid &&
       (!f.type || r.type === f.type) &&
+      (!f.payer || r.payer === f.payer) &&
       (!f.category || r.category === f.category) &&
       (!f.source || r.source === f.source) &&
       (!f.from || r.date >= f.from) &&
@@ -37,6 +42,8 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
       (!f.min || r.amount >= Number(f.min)) &&
       (!f.max || r.amount <= Number(f.max)) &&
       [
+        r.payer || '',
+        r.note || '',
         r.category,
         r.source,
         r.date,
@@ -55,9 +62,9 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
   const income = total('income'),
     expense = total('expense');
   return (
-    <section className="card movements">
+    <section className="card movements" aria-labelledby="recent-title">
       <div className="head">
-        <h3>سجل المدخولات والمصروفات</h3>
+        <h3 id="recent-title">آخر الحركات</h3>
         <button
           className="btn ghost sm"
           onClick={() => {
@@ -68,10 +75,16 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
           مسح الفلاتر
         </button>
       </div>
-      <div className="fgrid">
+      <div className="movement-main">
         <label>
-          بحث في الحركات
-          <input type="search" placeholder="بند، تاريخ، مبلغ…" className="input" {...bind('search')} />
+          مسؤول الدفع
+          <select className="input" {...bind('payer')}>
+            <option value="">كل المسؤولين</option>
+            {payers.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+            {f.payer && !payers.includes(f.payer) && <option>{f.payer}</option>}
+          </select>
         </label>
         <label>
           نوع الحركة
@@ -81,21 +94,30 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
             <option value="expense">مصروف</option>
           </select>
         </label>
-        {(['category', 'source'] as const).map((key) => (
-          <label key={key}>
-            {key === 'category' ? 'البند' : 'المصدر'}
-            <select className="input" {...bind(key)}>
-              <option value="">الكل</option>
-              {[...new Set(rows.map((r) => r[key]))].sort().map((value) => (
-                <option key={value}>{value}</option>
-              ))}
-            </select>
-          </label>
-        ))}
+        <label>
+          بحث في الحركات
+          <input
+            type="search"
+            placeholder="المسؤول، البند، التاريخ أو المبلغ"
+            className="input"
+            {...bind('search')}
+          />
+        </label>
       </div>
       <details>
-        <summary>التاريخ والمبلغ والترتيب</summary>
+        <summary>البند والمصدر والتاريخ والمبلغ والترتيب</summary>
         <div className="fgrid">
+          {(['category', 'source'] as const).map((key) => (
+            <label key={key}>
+              {key === 'category' ? 'البند' : 'المصدر'}
+              <select className="input" {...bind(key)}>
+                <option value="">الكل</option>
+                {[...new Set(rows.map((r) => r[key]))].sort().map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+          ))}
           <label>
             من تاريخ
             <input className="input" type="date" {...bind('from')} />
@@ -138,10 +160,10 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
           {!filtered.length ? (
             <p className="empty">لا توجد حركات مطابقة.</p>
           ) : (
-            <table className="tbl" aria-label="الحركات المالية">
+            <table className="movement-table" aria-label="الحركات المالية">
               <thead>
                 <tr>
-                  {['التاريخ', 'النوع', 'البند', 'المصدر', 'المبلغ'].map((label) => (
+                  {['التاريخ', 'مسؤول الدفع', 'النوع', 'البند', 'المصدر', 'المبلغ'].map((label) => (
                     <th key={label} scope="col">
                       {label}
                     </th>
@@ -152,8 +174,16 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
                 {filtered.slice(current * pageSize, (current + 1) * pageSize).map((r, i) => (
                   <tr key={i}>
                     <td data-label="التاريخ">{fmtDate(r.date)}</td>
-                    <td data-label="النوع">{r.type === 'income' ? 'مدخول' : 'مصروف'}</td>
-                    <td data-label="البند">{r.category}</td>
+                    <td data-label="مسؤول الدفع">{r.payer || '—'}</td>
+                    <td data-label="النوع">
+                      <span className={'chip ' + (r.type === 'income' ? 'i' : 'e')}>
+                        {r.type === 'income' ? 'مدخول' : 'مصروف'}
+                      </span>
+                    </td>
+                    <td data-label="البند">
+                      {r.category}
+                      {r.note && <small className="movement-note">{r.note}</small>}
+                    </td>
                     <td data-label="المصدر">{r.source}</td>
                     <td data-label="المبلغ">
                       <bdi className={r.type === 'income' ? 'inc' : 'exp'}>{money(r.amount)}</bdi>

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { today, fmtDate } from '@/lib/format';
+import { today, fmtDate, monthName } from '@/lib/format';
 import { departmentLabels } from '@/lib/building';
 import { useAuth } from '@/components/auth';
 import type { Department } from '@/lib/types';
@@ -18,16 +18,11 @@ import {
   type Run,
 } from '@/lib/operations';
 import { CashTotals, Handover } from './BuildingSummary';
-import BuildingFamilies from './BuildingFamilies';
+import BuildingFamilies, { AddFamily } from './BuildingFamilies';
 import { ReportExports } from './ReportExports';
-import { PeriodPanel, PriceFields } from './CollectionTable';
-import { ArrowRight, NotebookTabs, Users, Wallet } from 'lucide-react';
+import { PeriodPanel, PriceFields, SheetHeader, SheetStats } from './CollectionTable';
+import { ArrowRight, Plus, RotateCw, Droplets, Building2, ChevronDown } from 'lucide-react';
 
-const tabs = [
-  ['الكشف والتحصيل', NotebookTabs],
-  ['العائلات', Users],
-  ['التسليمات', Wallet],
-] as const;
 type Bundle = {
   families: Family[];
   directory: Person[];
@@ -42,7 +37,8 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     services = d === 'services',
     admin = user?.role === 'admin',
     manager = admin || user?.role === 'finance';
-  const [tab, setTab] = useState(0),
+  const [panel, setPanel] = useState<'sheet' | 'families' | 'cash'>('sheet'),
+    [adding, setAdding] = useState(false),
     [data, setData] = useState<Bundle | null>(null),
     [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(''),
@@ -108,38 +104,95 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const detail = data?.detail,
     period = detail?.period,
     last = data?.periods[0];
-  return (
-    <div className="building">
-      <div className="head top">
-        <div>
-          {manager && (
-            <Link className="back-link" href="/admin/building">
-              <ArrowRight size={15} /> جميع الأقسام
-            </Link>
-          )}
-          <h2>{departmentLabels[d]}</h2>
-        </div>
-        <button className="btn ghost" disabled={busy || hasDraft} onClick={() => void run(async () => {}, 'تم التحديث')}>
-          تحديث
-        </button>
-      </div>
-      <div className="building-tabs">
-        {tabs.map(([label, Icon], i) => (
-          <button
-            key={label}
-            aria-pressed={tab === i}
-            disabled={busy}
-            onClick={() => {
-              if (i !== tab && !mayLeave()) return;
-              setTab(i);
-              setMsg('');
-              setError('');
-            }}
-          >
-            <Icon size={18} aria-hidden />
-            {label}
-          </button>
+  const monthOrWeek = services ? 'الشهر' : 'الأسبوع';
+  const go = (next: typeof panel) => {
+    if (busy || !mayLeave()) return;
+    setPanel(next);
+    setMsg('');
+    setError('');
+  };
+  const add = (
+    <button
+      type="button"
+      className="btn gold sm add-trigger"
+      disabled={busy || hasDraft}
+      onClick={() => {
+        setError('');
+        setMsg('');
+        setAdding(true);
+      }}
+    >
+      <Plus size={17} aria-hidden />
+      إضافة عائلة
+    </button>
+  );
+  const picker = period && data && (
+    <label className="sheet-date">
+      {monthOrWeek}
+      <select
+        className="input"
+        aria-label="الفترة"
+        disabled={busy}
+        value={period.id}
+        onChange={(e) => {
+          if (!mayLeave()) return;
+          selection.current = Number(e.target.value);
+          void run(async () => {}, '');
+        }}
+      >
+        {data.periods.map((p) => (
+          <option key={p.id} value={p.id}>
+            {services
+              ? monthName(p.starts) + ' ' + p.starts.slice(0, 4)
+              : fmtDate(p.starts) + ' – ' + fmtDate(p.ends)}
+            {p.status === 'closed' ? ' · مغلق' : ''}
+          </option>
         ))}
+      </select>
+    </label>
+  );
+  return (
+    <div className="building sheet-page">
+      {manager && (
+        <Link className="back-link" href="/admin/building">
+          <ArrowRight size={15} /> جميع الأقسام
+        </Link>
+      )}
+      <div className="head top sheet-head">
+        <h2>
+          {services ? <Building2 aria-hidden /> : <Droplets aria-hidden />}
+          {panel === 'sheet' ? departmentLabels[d] : panel === 'families' ? 'إدارة العائلات' : 'تسليم الأموال'}
+        </h2>
+        {panel === 'sheet' ? (
+          <div className="sheet-nav">
+            <button
+              className="btn ghost sm"
+              aria-label="تحديث"
+              title="تحديث"
+              disabled={busy || hasDraft}
+              onClick={() => void run(async () => {}, 'تم التحديث')}
+            >
+              <RotateCw size={16} aria-hidden />
+            </button>
+            <details className="sheet-menu">
+              <summary>
+                المزيد <ChevronDown size={15} aria-hidden />
+              </summary>
+              <div>
+                <button disabled={busy} onClick={() => go('families')}>
+                  إدارة العائلات
+                </button>
+                <button disabled={busy} onClick={() => go('cash')}>
+                  تسليم الأموال
+                </button>
+              </div>
+            </details>
+          </div>
+        ) : (
+          <button className="btn ghost sm" disabled={busy} onClick={() => go('sheet')}>
+            العودة للجدول
+          </button>
+        )}
       </div>
       <div className="building-notice">
         {error && (
@@ -156,50 +209,34 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       {!data && !error && <p role="status">جارٍ التحميل…</p>}
       {data && (
         <>
-          {tab === 0 && data.periods.length > 0 && (
-            <div className="period-picker">
-              <label>
-                الفترة
-                <select
-                  className="input"
-                  aria-label="الفترة"
-                  disabled={busy}
-                  value={period?.id || ''}
-                  onChange={(e) => {
-                    if (!mayLeave()) return;
-                    selection.current = Number(e.target.value);
-                    void run(async () => {}, '');
-                  }}
-                >
-                  {data.periods.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {fmtDate(p.starts)} — {fmtDate(p.ends)} · {p.status === 'open' ? 'مفتوحة' : 'مغلقة'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {period && (
-                <ReportExports
-                  disabled={busy || hasDraft}
-                  name={d + '-' + period.starts}
-                  url={base + '/reports/collection?' + d + '=' + period.id}
-                />
-              )}
-            </div>
+          {adding && (
+            <AddFamily
+              department={d}
+              directory={data.directory}
+              run={run}
+              busy={busy}
+              error={error}
+              close={() => setAdding(false)}
+            />
           )}
-          {tab === 0 && (
+          {panel === 'sheet' && (
             <>
-              {last?.status !== 'open' && (
+              {last?.status !== 'open' && (!period || period.id === last?.id) && (
                 <NewPeriod
                   key={'new-' + (last?.id || 0)}
                   services={services}
                   last={last}
-                  busy={busy}
+                  busy={busy || hasDraft}
+                  families={data.families}
+                  add={add}
                   submit={(body) =>
-                    run(async () => {
-                      const p = await api<{ id: number }>(url + '/periods', { body });
-                      selection.current = p.id;
-                    }, 'تم إنشاء الفترة')
+                    run(
+                      async () => {
+                        const p = await api<{ id: number }>(url + '/periods', { body });
+                        selection.current = p.id;
+                      },
+                      services ? 'تم فتح الشهر' : 'تم فتح الأسبوع'
+                    )
                   }
                 />
               )}
@@ -216,30 +253,38 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   post={post}
                   error={error}
                   onDraft={setDraft}
+                  picker={picker}
+                  add={period?.status === 'open' ? add : null}
+                  exports={
+                    <ReportExports
+                      disabled={busy || hasDraft}
+                      name={d + '-' + detail.period.starts}
+                      url={base + '/reports/collection?' + d + '=' + detail.period.id}
+                    />
+                  }
                 />
-              )}
-              {!detail && (
-                <p className="card empty">ابدأ بإضافة الأسماء من «العائلات» ثم أنشئ أول فترة لبدء التحصيل.</p>
               )}
             </>
           )}
-          {tab === 1 && (
-            <BuildingFamilies
-              department={d}
-              families={data.families}
-              directory={data.directory}
-              admin={admin}
-              manager={manager}
-              busy={busy}
-              run={run}
-            />
+          {panel === 'families' && (
+            <>
+              <div>{add}</div>
+              <BuildingFamilies
+                department={d}
+                families={data.families}
+                admin={admin}
+                manager={manager}
+                busy={busy}
+                run={run}
+              />
+            </>
           )}
-          {tab === 2 && (
+          {panel === 'cash' && (
             <>
               <CashTotals funds={data.funds} />
               <section className="card">
                 <h3>تسليم الأموال</h3>
-                <p className="muted">يُحجز المبلغ عند الإرسال ويُضاف للصندوق بعد تأكيد الاستلام.</p>
+                <p className="muted">يُضاف المبلغ للصندوق بعد تأكيد استلامه.</p>
                 <form
                   className="period-picker"
                   onSubmit={async (e) => {
@@ -275,7 +320,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               </section>
             </>
           )}
-          {tab === 1 && (
+          {panel === 'families' && (
             <div className="actions">
               <a className="btn ghost sm" href={url + '/excel/families'} download>
                 تصدير الاشتراكات Excel
@@ -285,7 +330,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               </a>
             </div>
           )}
-          {tab === 2 && (
+          {panel === 'cash' && (
             <div>
               <a className="btn ghost sm" href={url + '/excel/transfers'} download>
                 تصدير التسليمات Excel
@@ -302,11 +347,15 @@ function NewPeriod({
   services,
   last,
   busy,
+  families,
+  add,
   submit,
 }: {
   services: boolean;
   last?: Period;
   busy: boolean;
+  families: Family[];
+  add: React.ReactNode;
   submit: (body: object) => Promise<boolean>;
 }) {
   const date = last ? (services ? shiftDate(last.ends, 1) : last.ends) : today();
@@ -314,35 +363,75 @@ function NewPeriod({
   const [rate, setRate] = useState(last?.rate ?? (services ? '50' : ''));
   const [unit, setUnit] = useState<Period['unit']>(last?.unit ?? (services ? 'month' : 'm3'));
   const end = start ? endDate(start, services) : '';
+  const included = families.filter((f) => f.active || Number(f.remaining) > 0);
   return (
-    <section className="card">
-      <h3>إنشاء {services ? 'شهر' : 'أسبوع'} جديد</h3>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit({ starts: start, ends: end, rate: Number(rate), unit });
-        }}
-      >
-        <div className="fgrid">
-          <label>
-            بداية الفترة
+    <>
+      {!last && <SheetStats count={included.length} />}
+      <section className="card collection-register">
+        <form
+          className="sheet-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy && start) void submit({ starts: start, ends: end, rate: Number(rate), unit });
+          }}
+        >
+          <label className="sheet-date">
+            {services ? 'الشهر' : 'بداية الأسبوع'}
             <input
               className="input"
+              lang="en-GB"
               type={services ? 'month' : 'date'}
               value={services ? start.slice(0, 7) : start}
               required
+              disabled={busy}
               onChange={(e) => setStart(e.target.value + (services && e.target.value ? '-01' : ''))}
             />
           </label>
-          <PriceFields unit={unit} setUnit={setUnit} rate={rate} setRate={setRate} />
-        </div>
-        <div className="head">
-          <span className="muted">{end && <>حتى {fmtDate(end)} · السعر خاص بهذه الفترة</>}</span>
-          <button className="btn gold" disabled={busy || !start}>
-            إنشاء الفترة
+          <PriceFields disabled={busy} {...{ unit, setUnit, rate, setRate }} />
+          <button className="btn gold sm" disabled={busy || !start}>
+            {services ? 'ابدأ الشهر' : 'ابدأ الأسبوع'}
           </button>
-        </div>
-      </form>
-    </section>
+          {!last && add}
+        </form>
+        {!last && (
+          <>
+            <table
+              className={'collection-table ' + (services ? 'monthly' : 'weekly')}
+              aria-label={services ? 'كشف الشهر' : 'كشف الأسبوع'}
+            >
+              <SheetHeader unit={unit} />
+              <tbody>
+                {included.map((f) => (
+                  <tr key={f.id} className="entry-main">
+                    <th className="family-name" scope="row">
+                      {f.name} <small>{f.reference_code}</small>
+                    </th>
+                    {!services && (
+                      <>
+                        <td className="prior-reading">{f.initial_reading}</td>
+                        <td className="new-reading">—</td>
+                        <td className="used-units">—</td>
+                        <td className="row-rate" data-unit={unit === 'kg' ? 'الكيلو' : 'الكوب'}>
+                          {rate || '—'}
+                        </td>
+                      </>
+                    )}
+                    <td className="row-amount">{services && f.active ? rate || '—' : '—'}</td>
+                    <td className="row-payment">—</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="sheet-start">
+              {included.length
+                ? services
+                  ? 'اضغط «ابدأ الشهر» لتسجيل الدفعات.'
+                  : 'حدّد السعر واضغط «ابدأ الأسبوع» لتسجيل القراءات.'
+                : 'أضف أول عائلة ليظهر اسمها هنا.'}
+            </p>
+          </>
+        )}
+      </section>
+    </>
   );
 }

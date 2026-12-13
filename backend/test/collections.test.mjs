@@ -119,7 +119,39 @@ test('old cash is assigned once, disputed entries held for audited manager revie
   const shared = await request(null, '/public/' + token);
   assert.equal(shared.movements.length, 5);
   assert.ok(shared.movements.every((m) => !Object.hasOwn(m, 'note') && !Object.hasOwn(m, 'payer_id')));
-  assert.doesNotMatch(JSON.stringify(shared), /مضخة|أبو كريم|غير محدد|بحاجة لمراجعة/);
+  assert.doesNotMatch(JSON.stringify(shared), /مضخة|غير محدد|بحاجة لمراجعة/);
+  assert.equal(shared.movements.find((m) => m.amount === 20).payer, 'أبو كريم الشرفا خدمات');
+  assert.equal(shared.movements.find((m) => m.amount === 30).payer, 'غير مصنّف');
+  assert.equal(shared.movements.find((m) => m.amount === 125.5).payer, 'أبو كريم الشرفا مياه');
+  const { sharedPayer } = require('../src/payer-accounts');
+  assert.equal(sharedPayer(null, 'أبو ادم الحلاق'), 'أبو آدم الحلاق');
+  assert.equal(sharedPayer(null, 'أبو آدم الحلاق — ملاحظة سرية'), 'مسؤول آخر');
+  assert.equal(sharedPayer(null, 'عائلة خاصة'), 'مسؤول آخر');
+});
+
+test('last review disappears without altering amounts, IDs, or cancelled history', async () => {
+  const pending = await request(finance, '/admin/transactions?review=1');
+  assert.equal(pending.hasReview, true);
+  assert.equal(pending.list.length, 1);
+  const [last] = pending.list;
+  const before = await request(admin, '/admin/summary');
+  await patch(admin, '/admin/transactions/' + last.id + '/account', {
+    expected_payer: last.payer_id,
+    payer_id: code.karim_water.id,
+  });
+  const after = await request(admin, '/admin/summary');
+  for (const k of ['count', 'income', 'expense', 'balance']) assert.equal(after[k], before[k]);
+  assert.equal(
+    after.payers.some((p) => p.account_code === 'karim_review'),
+    false
+  );
+  const all = await request(finance, '/admin/transactions');
+  assert.equal(all.hasReview, false);
+  assert.equal(all.list.length, 6);
+  assert.equal(all.list.find((t) => t.id === last.id).payer_id, code.karim_water.id);
+  assert.equal((await request(admin, '/admin/transactions?review=1')).list.length, 0);
+  const shared = await request(null, '/public/' + after.token);
+  assert.equal(shared.movements.find((m) => m.amount === 30).payer, 'أبو كريم الشرفا مياه');
 });
 test('one service price, explicit current-only, reversal, conflicts and carry at a new rate', async () => {
   const url = root + service;

@@ -10,6 +10,7 @@ export default function Transactions() {
   const {user}=useAuth();
   const manager = user?.role === 'admin' || user?.role === 'finance';
   const [review, setReview] = useState(false);
+  const [hasReview, setHasReview] = useState(false);
   const [more,setMore]=useState(false);
   const pending = useRef(false);
   const request = useRef<{ payload: string; id: string } | null>(null);
@@ -25,8 +26,18 @@ export default function Transactions() {
   const [cancel, setCancel] = useState<{ id: number; reason: string } | null>(null);
 
   const load = useCallback(async (reviewOnly = new URLSearchParams(window.location.search).get('review') === '1') => {
-    const [a, b] = await Promise.all([api<{ list: Tx[];hasMore:boolean }>('/api/admin/transactions'+(reviewOnly?'?review=1':'')), api<{ payers: Payer[] }>('/api/admin/payers')]);
-    setReview(reviewOnly); setList(a.list); setMore(a.hasMore); setPayers(b.payers); setLoaded(true);
+    const readList = (only: boolean) => api<{list: Tx[]; hasMore: boolean; hasReview: boolean}>(
+      '/api/admin/transactions' + (only ? '?review=1' : '')
+    );
+    const [result, b] = await Promise.all([readList(reviewOnly), api<{ payers: Payer[] }>('/api/admin/payers')]);
+    const finished = reviewOnly && !result.list.length;
+    const a = finished ? await readList(false) : result;
+    const showReview = reviewOnly && !finished;
+    if (showReview !== (new URLSearchParams(window.location.search).get('review') === '1')) {
+      window.history.replaceState(window.history.state, '', showReview ? '/admin/transactions?review=1' : '/admin/transactions');
+    }
+    setHasReview(a.hasReview ?? a.list.some(t => t.account_code === 'karim_review' && t.status === 'active'));
+    setReview(showReview); setList(a.list); setMore(a.hasMore); setPayers(b.payers); setLoaded(true);
     setF((x) => (b.payers.some(p => String(p.id) === x.payer_id) ? x : { ...x, payer_id: '' }));
   }, []);
   useEffect(() => {
@@ -60,7 +71,10 @@ export default function Transactions() {
     pending.current=true;setBusy(true);
     try {
       await api('/api/admin/transactions/'+tx.id+'/account',{method:'PATCH',body:{expected_payer:tx.payer_id,payer_id:payer.id}});
-      await load(); flash(true,'تم تحديث الحساب دون تغيير رصيد الصندوق');
+      await load();
+      flash(true, review && !new URLSearchParams(window.location.search).has('review')
+        ? 'تم تصنيف كل الحركات. بقي رصيد الصندوق كما هو.'
+        : 'تم تحديث الحساب دون تغيير رصيد الصندوق');
     } catch (e) { flash(false,(e as Error).message); }
     finally { pending.current=false;setBusy(false); }
   };
@@ -98,18 +112,16 @@ export default function Transactions() {
       <section className="card" style={{ marginTop: 14 }}>
         <div className="head">
           <h3>{review?'حركات أبو كريم بحاجة لمراجعة':'كل الحركات'}</h3>
-          {manager && <button className="btn ghost sm" disabled={busy || !loaded} onClick={async()=>{
+          {manager && (hasReview || review) && <button className="btn ghost sm" disabled={busy || !loaded} onClick={async()=>{
             setBusy(true);
             try {
               await load(!review);
-              window.history.replaceState(null,'',review?'/admin/transactions':'/admin/transactions?review=1');
               reset();setCancel(null);
             } catch(e){ flash(false,(e as Error).message); }
             finally{ setBusy(false); }
           }}>{review?'عرض كل الحركات':'بحاجة لمراجعة'}</button>}
         </div>
         {review && <p className="muted">هذه الحركات محسوبة في الإجمالي. اختر خدمات أو مياه لتحديد الحساب.</p>}
-        {loaded && review && !list.length && <p role="status">لا توجد حركات تحتاج لمراجعة.</p>}
         <table className="tbl">
           <thead><tr><th>التاريخ</th><th>النوع</th><th>البيان</th><th>المسؤول</th><th>المبلغ</th><th /></tr></thead>
           <tbody>

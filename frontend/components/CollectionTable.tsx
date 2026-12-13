@@ -1,30 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, X } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { money } from '@/lib/format';
 import { base, path, sum, type Period, type Charge, type Run } from '@/lib/operations';
 import type { Post } from './DepartmentPanel';
 
 type Unit = Period['unit'];
-type Price = { unit: Unit; setUnit: (u: Unit) => void; rate: string; setRate: (s: string) => void; disabled?: boolean };
+type Price = {
+  unit: Unit;
+  setUnit: (u: Unit) => void;
+  rate: string;
+  setRate: (s: string) => void;
+  disabled?: boolean;
+};
 const unitName = { month: 'الخدمات', m3: 'الكوب', kg: 'الكيلو' };
 export function PriceFields({ unit, setUnit, rate, setRate, disabled }: Price) {
   return (
     <>
       {unit !== 'month' && (
         <label>
-          وحدة القياس
-          <select className="input" disabled={disabled} value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
+          الوحدة
+          <select
+            className="input"
+            disabled={disabled}
+            value={unit}
+            onChange={(e) => setUnit(e.target.value as Unit)}
+          >
             <option value="m3">كوب</option>
             <option value="kg">كيلو</option>
           </select>
         </label>
       )}
       <label>
-        {unit === 'month' ? 'الاشتراك الشهري' : 'سعر ' + unitName[unit]} (₪)
+        سعر {unitName[unit]} <span className="rate-currency">(₪)</span>
         <input
           className="input"
           type="number"
+          lang="en"
           inputMode="decimal"
           min=".01"
           max="10000000"
@@ -39,26 +51,35 @@ export function PriceFields({ unit, setUnit, rate, setRate, disabled }: Price) {
   );
 }
 
-function PeriodPrice({ p, busy, run, onPending }: {
-  p: Period; busy: boolean; run: Run; onPending: (v: boolean) => void;
+function PeriodPrice({
+  p,
+  busy,
+  run,
+  onPending,
+}: {
+  p: Period;
+  busy: boolean;
+  run: Run;
+  onPending: (v: boolean) => void;
 }) {
   const [unit, setUnit] = useState(p.unit),
     [rate, setRate] = useState(p.rate);
   const changed = Number(rate) !== Number(p.rate) || p.unit !== unit;
-  useEffect(() => { onPending(changed); }, [onPending, changed]);
+  useEffect(() => {
+    onPending(changed);
+  }, [onPending, changed]);
   if (p.status === 'closed')
     return (
       <strong>
-        فترة مغلقة · سعر {unitName[p.unit]} {money(Number(p.rate))}
+        سعر {unitName[p.unit]} {money(Number(p.rate))}
       </strong>
     );
   return (
     <form
-      className="period-picker price-row"
+      className="price-row"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!changed || !confirm('تطبيق السعر على كل العائلات في هذه الفترة فقط وإعادة حساب المستحقات؟'))
-          return;
+        if (!changed || !confirm('تطبيق السعر الجديد على كل العائلات في هذا الكشف فقط؟')) return;
         await run(
           () =>
             api(base + '/period/' + p.id + '/rate', {
@@ -70,7 +91,7 @@ function PeriodPrice({ p, busy, run, onPending }: {
       }}
     >
       <PriceFields disabled={busy} {...{ unit, setUnit, rate, setRate }} />
-      {changed ? (
+      {changed && (
         <div className="actions">
           <button className="btn gold sm" disabled={busy}>
             تطبيق على الجميع
@@ -86,10 +107,58 @@ function PeriodPrice({ p, busy, run, onPending }: {
             تراجع
           </button>
         </div>
-      ) : (
-        <span className="muted">سعر موحّد لهذه الفترة</span>
       )}
     </form>
+  );
+}
+
+export function SheetHeader({ unit }: { unit: Unit }) {
+  const services = unit === 'month';
+  return (
+    <thead>
+      <tr>
+        <th scope="col">اسم العائلة</th>
+        {!services && (
+          <>
+            <th scope="col">السابقة</th>
+            <th scope="col">القراءة</th>
+            <th scope="col">الاستهلاك</th>
+            <th scope="col">سعر {unitName[unit]}</th>
+          </>
+        )}
+        <th scope="col">{services ? 'سعر الخدمات' : 'المبلغ'}</th>
+        <th scope="col">الدفع</th>
+      </tr>
+    </thead>
+  );
+}
+
+export function SheetStats({ count, rows }: { count: number; rows?: Charge[] }) {
+  const paid = rows?.filter(settled).length;
+  const due = rows?.filter((r) => missing(r) || Number(r.current_remaining) > 0).length;
+  return (
+    <section className="card sheet-stats" aria-label="إحصائيات الكشف">
+      <div>
+        <span>العائلات</span>
+        <bdi>{count}</bdi>
+      </div>
+      <div className="inc">
+        <span>دفع</span>
+        <bdi>{paid ?? '—'}</bdi>
+      </div>
+      <div className="exp">
+        <span>لم يدفع</span>
+        <bdi>{due ?? '—'}</bdi>
+      </div>
+      <div>
+        <span>المحصّل</span>
+        <bdi>{rows ? money(sum(rows, 'paid')) : '—'}</bdi>
+      </div>
+      <div>
+        <span>المتبقي مع الديون</span>
+        <bdi>{rows ? money(sum(rows, 'remaining')) : '—'}</bdi>
+      </div>
+    </section>
   );
 }
 
@@ -105,6 +174,9 @@ type Props = {
   post: Post;
   error: string;
   onDraft?: (v: boolean) => void;
+  picker: React.ReactNode;
+  add: React.ReactNode;
+  exports: React.ReactNode;
 };
 const missing = (r: Charge) => r.previous_reading !== null && r.current_reading === null;
 const settled = (r: Charge) => !missing(r) && !Number(r.current_remaining) && Number(r.paid) > 0;
@@ -126,7 +198,11 @@ export function PeriodPanel({
   post,
   error,
   onDraft,
+  picker,
+  add,
+  exports,
 }: Props) {
+  const [searching, showSearch] = useState(false);
   const [search, find] = useState(''),
     [filter, select] = useState(''),
     [correct, allow] = useState(false);
@@ -141,7 +217,7 @@ export function PeriodPanel({
         (filter === 'debt'
           ? Number(r.previous_remaining) > 0
           : filter === 'unpaid'
-            ? Number(r.current_remaining) > 0
+            ? missing(r) || Number(r.current_remaining) > 0
             : state(r) === filter))
   );
   const pending = Object.keys(drafts).length;
@@ -159,133 +235,164 @@ export function PeriodPanel({
   }, [onDraft, hasDraft]);
   const periodName = services ? 'الشهر' : 'الأسبوع';
   const waiting = rows.filter(missing).length;
-  const totalUnits = rows.reduce((a, r) => a + Math.round(Number(r.consumption) * 1000), 0) / 1000;
   return (
     <>
-      <section className="card collection-summary">
-        <div className="head">
-          <h3>كشف {periodName}</h3>
-          <span className="muted">
-            {rows.length} عائلة{!services && ' · ' + totalUnits + ' ' + (p.unit === 'kg' ? 'كيلو' : 'كوب')}
-          </span>
-        </div>
-        <div className="totals">
-          <div>
-            <span>دفعوا عن {periodName}</span>
-            <bdi>{rows.filter(settled).length}</bdi>
-          </div>
-          <div>
-            <span>قيمة {periodName}</span>
-            <bdi>{money(sum(rows, 'amount'))}</bdi>
-          </div>
-          <div>
-            <span>المحصّل</span>
-            <bdi>{money(sum(rows, 'paid'))}</bdi>
-          </div>
-          <div>
-            <span>المتبقي مع الديون</span>
-            <bdi>{money(sum(rows, 'remaining'))}</bdi>
-          </div>
-        </div>
-        <div className="period-context">
-          <span>المتبقي من الديون السابقة {money(sum(rows, 'previous_remaining'))}</span>
-          {!!sum(rows, 'adjustment') && <span>تسويات {money(sum(rows, 'adjustment'))}</span>}
-          {!!waiting && (
-            <button className="text-action" onClick={() => select('missing')}>
-              بانتظار {waiting} قراءة
+      <SheetStats count={rows.length} rows={rows} />
+      <section className="card collection-register">
+        <div className="sheet-bar">
+          {picker}
+          <PeriodPrice
+            p={p}
+            onPending={setChangingPrice}
+            busy={busy || !!pending}
+            run={run}
+            key={p.rate + p.unit + p.status}
+          />
+          {add}
+          {!!rows.length && (
+            <button
+              type="button"
+              className="btn ghost sm sheet-search"
+              aria-expanded={searching}
+              aria-label="بحث وتصفية"
+              onClick={() => {
+                if (searching) {
+                  find('');
+                  select('');
+                }
+                showSearch(!searching);
+              }}
+            >
+              {searching ? <X size={18} aria-hidden /> : <Search size={18} aria-hidden />}
             </button>
           )}
-          {!!pending && <span className="exp">قراءات غير محفوظة ({pending})</span>}
         </div>
-        <PeriodPrice p={p} onPending={setChangingPrice} busy={busy || !!pending} run={run} key={p.rate + p.unit + p.status} />
         {!open && admin && (
-          <label className="check">
-            <input type="checkbox" checked={correct} onChange={(e) => allow(e.target.checked)} />
-            تصحيح إداري للفترة المغلقة مع إعادة حساب الترحيل
-          </label>
-        )}
-      </section>
-      <section className="card collection-register">
-        <div className="register-filters">
-          <label>
-            بحث عن عائلة
+          <label className="check admin-correct">
             <input
-              type="search"
-              className="input"
-              placeholder="الاسم أو رقم الشقة"
-              value={search}
-              onChange={(e) => find(e.target.value)}
+              type="checkbox"
+              disabled={busy || !!pending}
+              checked={correct}
+              onChange={(e) => allow(e.target.checked)}
             />
+            السماح بتعديل هذا الكشف المغلق
           </label>
-          <label>
-            حالة السداد
-            <select className="input" value={filter} onChange={(e) => select(e.target.value)}>
-              <option value="">كل العائلات</option>
-              <option value="paid">دفع</option>
-              <option value="unpaid">لم يدفع كامل المبلغ</option>
-              <option value="partial">دفع جزئي</option>
-              <option value="debt">عليه دين سابق</option>
-              {!services && <option value="missing">بانتظار القراءة</option>}
-              <option value="zero">لا مستحق</option>
-            </select>
-          </label>
-        </div>
-        {editable && !!visible.length && (
-          <small className="register-hint muted">اضغط على حالة الدفع لتسجيل دفعة، وعلى اسم العائلة للتفاصيل.</small>
         )}
-        {!!visible.length && (
-          <table
-            className={'collection-table ' + (services ? 'monthly' : 'weekly')}
-            aria-label={'كشف ' + periodName}
-          >
-            <thead>
-              <tr>
-                <th scope="col">العائلة</th>
-                {!services && (
-                  <>
-                    <th scope="col">السابقة</th>
-                    <th scope="col">الحالية</th>
-                    <th scope="col">الاستهلاك</th>
-                    <th scope="col">سعر {unitName[p.unit]}</th>
-                  </>
-                )}
-                <th scope="col">{services ? 'الخدمات' : 'المبلغ'}</th>
-                <th scope="col">الدفع</th>
-              </tr>
-            </thead>
-            {visible.map((r) => (
-              <FamilyRow
-                key={r.id}
-                {...{ r, p, services, editable, busy: busy || changingPrice, manager, run, post }}
-                pay={() => pay(r)}
-                current={drafts[r.id] ?? r.current_reading ?? ''}
-                update={(value) =>
-                  edit((prev) => {
-                    const next = { ...prev };
-                    if (value === (r.current_reading ?? '')) delete next[r.id];
-                    else next[r.id] = value;
-                    return next;
-                  })
-                }
+        {searching && (
+          <div className="register-filters">
+            <label>
+              بحث عن عائلة
+              <input
+                type="search"
+                className="input"
+                placeholder="الاسم أو رقم الشقة"
+                value={search}
+                onChange={(e) => find(e.target.value)}
               />
-            ))}
-          </table>
+            </label>
+            <label>
+              حالة السداد
+              <select className="input" value={filter} onChange={(e) => select(e.target.value)}>
+                <option value="">كل العائلات</option>
+                <option value="paid">دفع</option>
+                <option value="unpaid">لم يدفع أو دفع جزءًا</option>
+                <option value="partial">دفع جزئي</option>
+                <option value="debt">عليه دين سابق</option>
+                {!services && <option value="missing">بانتظار القراءة</option>}
+                <option value="zero">لا مستحق</option>
+              </select>
+            </label>
+          </div>
         )}
+        {!!pending && (
+          <div className="sheet-pending">
+            <span>قراءات غير محفوظة ({pending})</span>
+            {visible.length < rows.length && (
+              <button
+                className="text-action"
+                onClick={() => {
+                  find('');
+                  select('');
+                }}
+              >
+                عرض الكل
+              </button>
+            )}
+          </div>
+        )}
+        <table
+          className={'collection-table ' + (services ? 'monthly' : 'weekly')}
+          aria-label={'كشف ' + periodName}
+        >
+          <SheetHeader unit={p.unit} />
+          {visible.map((r) => (
+            <FamilyRow
+              key={r.id}
+              {...{ r, p, services, editable, busy: busy || changingPrice, manager, run, post }}
+              pay={() => pay(r)}
+              current={drafts[r.id] ?? r.current_reading ?? ''}
+              update={(value) =>
+                edit((prev) => {
+                  const next = { ...prev };
+                  if (value === (r.current_reading ?? '')) delete next[r.id];
+                  else next[r.id] = value;
+                  return next;
+                })
+              }
+            />
+          ))}
+        </table>
         {!visible.length && (
-          <p className="empty">
-            {rows.length ? 'لا توجد عائلات مطابقة.' : 'أضف الأسماء من تبويب العائلات ليظهر الكشف هنا.'}
+          <p className="sheet-start">
+            {rows.length
+              ? 'لا توجد عائلات مطابقة.'
+              : open
+                ? 'اضغط «إضافة عائلة» لكتابة أول اسم.'
+                : 'لا توجد عائلات في هذا الكشف.'}
           </p>
+        )}
+        {!!rows.length && (
+          <div className="sheet-totals">
+            <span>
+              مجموع {periodName} <bdi>{money(sum(rows, 'amount'))}</bdi>
+            </span>
+            {!!sum(rows, 'previous_remaining') && (
+              <span>
+                دين سابق متبقٍ <bdi>{money(sum(rows, 'previous_remaining'))}</bdi>
+              </span>
+            )}
+            {!!sum(rows, 'adjustment') && (
+              <span>
+                تعديلات <bdi>{money(sum(rows, 'adjustment'))}</bdi>
+              </span>
+            )}
+            {!!waiting && (
+              <button
+                className="text-action"
+                onClick={() => {
+                  showSearch(true);
+                  find('');
+                  select('missing');
+                }}
+              >
+                باقي {waiting} قراءة
+              </button>
+            )}
+          </div>
         )}
       </section>
       {paying && <PayDialog row={paying} busy={busy} post={post} close={() => pay(null)} error={error} />}
-      {(open || (admin && last)) && (
-        <div className="actions">
+      <div className="sheet-foot">
+        {exports}
+        {(open || (admin && last)) && (
           <button
             className="btn ghost"
             disabled={busy || hasDraft}
             onClick={async () => {
               if (
-                confirm(open ? 'تأكيد إغلاق الفترة؟' : 'إعادة فتح الفترة؟') &&
+                confirm(
+                  open ? 'إغلاق ' + periodName + ' وتجهيز الكشف التالي؟' : 'إعادة فتح ' + periodName + '؟'
+                ) &&
                 (await run(() =>
                   api(base + '/period/' + p.id + '/status', { body: { status: open ? 'closed' : 'open' } })
                 ))
@@ -293,10 +400,10 @@ export function PeriodPanel({
                 allow(false);
             }}
           >
-            {open ? 'حفظ وإغلاق الفترة' : 'إعادة فتح الفترة'}
+            {(open ? 'إنهاء ' : 'إعادة فتح ') + periodName}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </>
   );
 }
@@ -376,6 +483,7 @@ function FamilyRow({
                 >
                   <input
                     type="number"
+                    lang="en"
                     inputMode="decimal"
                     aria-label="القراءة الحالية"
                     className="input"
@@ -407,22 +515,40 @@ function FamilyRow({
               ) : (
                 (r.current_reading ?? '—')
               )}
-              {dirty && !valid && <small className="exp">تحقق من القراءة</small>}
+              {dirty && !valid && (
+                <small className="exp">{usage < 0 ? 'أقل من السابقة' : 'تحقق من القراءة'}</small>
+              )}
             </td>
-            <td className="used-units">{valid ? (usage / 1000).toFixed(3) : '—'}</td>
-            <td className="row-rate">{money(Number(p.rate))}</td>
+            <td className="used-units">{valid ? usage / 1000 : '—'}</td>
+            <td className="row-rate" data-unit={unitName[p.unit]}>
+              {money(Number(p.rate))}
+            </td>
           </>
         )}
         <td className="row-amount">
           <bdi>{!services && !valid ? '—' : money(amount)}</bdi>
-          {dirty && valid && <small>قبل الحفظ</small>}
         </td>
         <td className="row-payment">
           <button
             className={'pay-button ' + (paid ? 'done' : !due && !missing(r) ? 'none' : 'due')}
-            title={canPay ? 'تسجيل دفعة' : ''}
+            title={
+              canPay ? (past ? 'اختيار المبلغ' : 'تسجيل دفع ' + money(due)) : dirty ? 'احفظ القراءة أولًا' : ''
+            }
             disabled={!canPay || busy}
-            onClick={pay}
+            onClick={() => {
+              if (past || due > 1e7) pay();
+              else
+                void post(
+                  path(r) + '/payment',
+                  {
+                    allocation: 'full',
+                    amount: due,
+                    expected_remaining: r.remaining,
+                    expected_previous: r.previous_remaining,
+                  },
+                  'تم تسجيل الدفعة'
+                );
+            }}
           >
             {paid ? (
               <>
@@ -450,9 +576,14 @@ function FamilyRow({
             <div className="period-context">
               <span>السابق {money(Number(r.previous_due))}</span>
               <span>المدفوع {money(Number(r.paid))}</span>
-              <span>باقي الفترة {money(Number(r.current_remaining))}</span>
+              <span>المتبقي من هذا الكشف {money(Number(r.current_remaining))}</span>
               <strong>المتبقي {money(due)}</strong>
             </div>
+            {canPay && (
+              <button className="btn sm ghost" disabled={busy} onClick={pay}>
+                تسجيل مبلغ آخر
+              </button>
+            )}
             {editable ? (
               <>
                 <form
@@ -468,12 +599,12 @@ function FamilyRow({
                     <input className="input" name="note" maxLength={300} defaultValue={r.note} />
                   </label>
                   <button className="btn sm ghost" disabled={busy || (!services && !valid)}>
-                    حفظ السجل
+                    حفظ التغييرات
                   </button>
                 </form>
                 {manager && (
                   <details>
-                    <summary>تسوية أو دعم</summary>
+                    <summary>تعديل المبلغ</summary>
                     <form
                       className="period-picker"
                       onSubmit={async (e) => {
@@ -487,25 +618,26 @@ function FamilyRow({
                               amount: Number(data.get('value')) * Number(data.get('sign')),
                               reason: data.get('reason'),
                             },
-                            'تم تسجيل تسوية غير نقدية'
+                            'تم تعديل المبلغ'
                           )
                         )
                           form.reset();
                       }}
                     >
                       <label>
-                        نوع التسوية
+                        نوع التعديل
                         <select className="input" name="sign">
                           <option value="-1">تخفيض أو دعم</option>
                           <option value="1">زيادة المستحق</option>
                         </select>
                       </label>
                       <label>
-                        مبلغ التسوية
+                        مبلغ التعديل
                         <input
                           className="input"
                           name="value"
                           type="number"
+                          lang="en"
                           required
                           step=".01"
                           min=".01"
@@ -513,11 +645,11 @@ function FamilyRow({
                         />
                       </label>
                       <label>
-                        سبب التسوية
+                        سبب التعديل
                         <input className="input" name="reason" required minLength={3} maxLength={200} />
                       </label>
                       <button className="btn sm ghost" disabled={busy || dirty}>
-                        تسجيل تسوية
+                        حفظ التعديل
                       </button>
                     </form>
                   </details>
@@ -594,7 +726,7 @@ function PayDialog({
         <p>لم تُسجّل القراءة بعد. المبلغ الظاهر للدين السابق فقط.</p>
       ) : (
         <div className="st">
-          <span>المتبقي من الفترة الحالية</span>
+          <span>المتبقي من هذا الكشف</span>
           <bdi>{money(current)}</bdi>
         </div>
       )}
@@ -637,6 +769,7 @@ function PayDialog({
                 className="input"
                 name="amount"
                 type="number"
+                lang="en"
                 inputMode="decimal"
                 step=".01"
                 min=".01"
