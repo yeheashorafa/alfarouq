@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Department } from '@/lib/types';
-import { base, path, type Family, type Person, type Statement, type Run } from '@/lib/operations';
+import { departmentLabels } from '@/lib/building';
+import { base, path, type Charge, type Period, type Family, type Person, type Statement, type Run } from '@/lib/operations';
 import { money, fmtDate, fmtDateTime } from '@/lib/format';
 import { api } from '@/lib/api';
 import { Totals } from './BuildingSummary';
@@ -8,23 +9,26 @@ import { Totals } from './BuildingSummary';
 type Props = {
   department: Department;
   families: Family[];
+  familyActions: (id: number) => React.ReactNode;
   admin: boolean;
   manager: boolean;
   busy: boolean;
   run: Run;
 };
-export default function BuildingFamilies({ department: d, families, admin, manager, busy, run }: Props) {
-  const services = d === 'services',
-    url = base + '/' + d + '/families';
+export default function BuildingFamilies({ department: d, families, admin, manager, busy, run, familyActions }: Props) {
+  const url = base + '/' + d + '/families';
   const [search, setSearch] = useState(''),
     [account, setAccount] = useState<number | null>(null);
-  const [edit, setEdit] = useState<Family | null>(null);
   const [statement, setStatement] = useState<Statement | null>(null),
     [error, setError] = useState('');
   useEffect(() => {
     let active = true;
     setError('');
     setStatement(null);
+    if (account && !families.some(f => f.id === account)) {
+      setAccount(null);
+      return;
+    }
     if (account)
       api<Statement>(url + '/' + account + '/statement')
         .then((data) => {
@@ -76,99 +80,8 @@ export default function BuildingFamilies({ department: d, families, admin, manag
                 >
                   {f.active ? 'إيقاف الاشتراك' : 'تفعيل الاشتراك'}
                 </button>
-                {manager && (
-                  <button className="btn sm ghost" disabled={busy} onClick={() => setEdit(f)}>
-                    تعديل البيانات
-                  </button>
-                )}
+                {familyActions(f.id)}
               </div>
-              {edit?.id === f.id && (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (
-                      await run(() =>
-                        api(url + '/' + f.id, {
-                          method: 'PATCH',
-                          body: {
-                            name: edit.name,
-                            reference_code: edit.reference_code,
-                            ...(Number(edit.initial_reading) !== Number(f.initial_reading)
-                              ? { initial_reading: Number(edit.initial_reading) }
-                              : {}),
-                            ...(Number(edit.opening_due) !== Number(f.opening_due)
-                              ? { opening_due: Number(edit.opening_due) }
-                              : {}),
-                          },
-                        })
-                      )
-                    )
-                      setEdit(null);
-                  }}
-                >
-                  <p className="muted">التعديل يشمل الأقسام المشتركة ويحفظ اسم العائلة في الفترات المغلقة.</p>
-                  <div className="fgrid">
-                    <label>
-                      الاسم
-                      <input
-                        className="input"
-                        required
-                        value={edit.name}
-                        maxLength={120}
-                        onChange={(e) => setEdit({ ...edit, name: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      المرجع
-                      <input
-                        className="input"
-                        value={edit.reference_code}
-                        maxLength={60}
-                        onChange={(e) => setEdit({ ...edit, reference_code: e.target.value })}
-                      />
-                    </label>
-                    {!services && (
-                      <label>
-                        تصحيح القراءة الأولية
-                        <input
-                          className="input"
-                          required
-                          type="number"
-                          lang="en"
-                          min="0"
-                          max="10000000000"
-                          step=".001"
-                          value={edit.initial_reading}
-                          onChange={(e) => setEdit({ ...edit, initial_reading: e.target.value })}
-                        />
-                      </label>
-                    )}
-                    <label>
-                      تصحيح الدين السابق
-                      <input
-                        className="input"
-                        required
-                        type="number"
-                        lang="en"
-                        min="0"
-                        max="10000000"
-                        step=".01"
-                        value={edit.opening_due}
-                        onChange={(e) => setEdit({ ...edit, opening_due: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <p className="muted">تتطلب الأرصدة والقراءات الافتتاحية صلاحية المدير بعد إغلاق أول فترة.</p>
-                  <div className="actions">
-                    <button disabled={busy} className="btn gold">
-                      حفظ التعديل
-                    </button>
-                    <button type="button" className="btn ghost" onClick={() => setEdit(null)}>
-                      تراجع
-                    </button>
-                  </div>
-                </form>
-              )}
               {account === f.id &&
                 (error ? (
                   <p role="alert">{error}</p>
@@ -397,5 +310,174 @@ export function AddFamily({
         </div>
       </form>
     </dialog>
+  );
+}
+
+export type FamilyAction = { mode: 'edit' | 'remove'; family: Family };
+type DialogProps = FamilyAction & Pick<Props,'department'|'admin'|'manager'|'busy'|'run'> & {
+  period?: Period;
+  row?: Charge;
+  error: string;
+  close: () => void;
+};
+
+export function FamilyDialog(props: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { mode, busy, close, error, family } = props;
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog className="pay-dialog add-family family-dialog" ref={ref} aria-labelledby="family-title"
+      onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
+      <h3 id="family-title">{mode === 'edit' ? 'تعديل بيانات العائلة' : 'هل أنت متأكد من حذف العائلة؟'}</h3>
+      <p className="family-caption">{family.name} {family.reference_code} · {departmentLabels[props.department]}</p>
+      {error && <p className="alert err" role="alert">{error}</p>}
+      {mode === 'edit' ? <EditFamily {...props} /> : <RemoveFamily {...props} />}
+    </dialog>
+  );
+}
+
+function EditFamily({ family: f, department, busy, run, close, manager, admin, period, row }: DialogProps) {
+  const services = department === 'services';
+  const sharedName = f.shared && !manager;
+  const locked = f.has_closed && !admin;
+  const entry = period?.status === 'open' ? row : undefined;
+  const save = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fields = new FormData(e.currentTarget);
+    const changes: Record<string, unknown> = {};
+    if (!sharedName) {
+      const name = String(fields.get('name')).trim();
+      const reference_code = String(fields.get('ref')).trim();
+      if (name !== f.name || reference_code !== f.reference_code) Object.assign(changes, { name, reference_code });
+    }
+    if (!locked) {
+      const initial = Number(fields.get('initial'));
+      const opening = Number(fields.get('opening'));
+      if (!services && initial !== Number(f.initial_reading)) changes.initial_reading = initial;
+      if (opening !== Number(f.opening_due)) changes.opening_due = opening;
+    }
+    if (fields.has('active') !== !!f.active) changes.active = fields.has('active');
+    if (entry && period) {
+      const reading = fields.get('reading');
+      const value = !services && reading !== '' ? Number(reading) : null;
+      const note = String(fields.get('note')).trim();
+      const previous = entry.current_reading === null ? null : Number(entry.current_reading);
+      if (value !== previous || note !== entry.note) {
+        changes.current = {
+          id: entry.id, current_reading: value, note,
+          expected_reading: entry.current_reading, expected_note: entry.note,
+          expected_previous: entry.previous_reading, expected_rate: period.rate,
+        };
+      }
+    }
+    if (!Object.keys(changes).length) return close();
+    const expected = { name:f.name, reference_code:f.reference_code, initial_reading:f.initial_reading,
+      opening_due:f.opening_due, active:f.active };
+    if (await run(() => api(base+'/'+department+'/families/'+f.id,
+        { method:'PATCH', body:{...changes,expected} }), 'تم حفظ التعديلات')) close();
+  };
+  return (
+    <form onSubmit={save}>
+      <div className="family-fields">
+        <label>اسم العائلة
+          <input className="input" name="name" defaultValue={f.name} maxLength={120} disabled={sharedName} required />
+        </label>
+        <label>رقم الشقة أو المرجع
+          <input className="input" name="ref" defaultValue={f.reference_code} maxLength={60} disabled={sharedName}/>
+        </label>
+      </div>
+      {f.shared && <small className="muted">{sharedName ?
+        'العائلة مشتركة مع قسم آخر. تعديل الاسم ورقم الشقة متاح للمدير والمالي.' :
+        'تعديل الاسم ورقم الشقة يشمل الخدمات والمياه الداخلية.'}</small>}
+      <div className="family-fields">
+        {!services && <label>أول قراءة للعداد
+          <input className="input" name="initial" type="number" inputMode="decimal" min="0" max="10000000000"
+            step=".001" required defaultValue={f.initial_reading} disabled={locked}/>
+        </label>}
+        <label>الدين عند إضافة العائلة (₪)
+          <input className="input" name="opening" type="number" inputMode="decimal" min="0" step=".01"
+            max="10000000" required defaultValue={f.opening_due} disabled={locked}/>
+        </label>
+      </div>
+      {locked && <small className="muted">أُغلق أول كشف. المدير فقط يقدر يعدّل قيم البداية.</small>}
+      {entry && period && <>
+        <strong>كشف {fmtDate(period.starts)}</strong>
+        {!services && <label>القراءة الحالية
+          <input className="input" name="reading" type="number" inputMode="decimal" min="0" step=".001"
+            max="10000000000" defaultValue={entry.current_reading ?? ''} required={entry.current_reading !== null}/>
+        </label>}
+        <label>ملاحظات<input className="input" name="note" defaultValue={entry.note} maxLength={300}/></label>
+      </>}
+      <label className="check">
+        <input type="checkbox" name="active" defaultChecked={!!f.active}/>
+        احتساب الرسوم في الكشوف القادمة
+      </label>
+      <div className="actions">
+        <button className="btn gold" disabled={busy}>حفظ التعديل</button>
+        <button className="btn ghost" disabled={busy} type="button" onClick={close}>إلغاء</button>
+      </div>
+    </form>
+  );
+}
+
+type RemovalPreview = {
+  version: string;
+  sections: { department: Department; count: number; paid: string; remaining: string }[];
+  blocked: string;
+};
+function RemoveFamily({ family, department, busy, run, close, admin }: DialogProps) {
+  const [all, setAll] = useState(false);
+  const [preview, setPreview] = useState<RemovalPreview | null>(null);
+  const [problem, setProblem] = useState('');
+  const url = base + '/' + department + '/families/' + family.id;
+  const scope = '?scope=' + (all ? 'all' : 'section');
+  useEffect(() => {
+    let live = true;
+    api<RemovalPreview>(url + '/removal' + scope)
+      .then(data => { if (live) setPreview(data); })
+      .catch(e => { if (live) setProblem(e.message); });
+    return () => { live = false; };
+  }, [url, scope]);
+  const remove = async () => {
+    if (!preview || preview.blocked || busy) return;
+    const body = { confirm: true, version: preview.version, name: family.name, reference_code: family.reference_code };
+    if (await run(() => api(url + scope, { method: 'DELETE', body }),
+        all ? 'تم حذف العائلة من كل الأقسام' : 'تم حذف العائلة من ' + departmentLabels[department])) close();
+  };
+  return (
+    <div className="removal">
+      {family.shared && admin && (
+        <label className="check">
+          <input type="checkbox" checked={all} disabled={busy} onChange={e => {
+            setPreview(null); setProblem(''); setAll(e.target.checked);
+          }}/>
+          حذف من الخدمات والمياه الداخلية معًا
+        </label>
+      )}
+      {family.shared && !all && <p>سيبقى اشتراك العائلة في القسم الآخر.</p>}
+      {problem ? <p className="alert err" role="alert">{problem}</p> : !preview ? <p>جارٍ التحقق من الحساب…</p> : (
+        <>
+          {preview.sections.map(s => (
+            <section key={s.department}>
+              <strong>{departmentLabels[s.department]}</strong>
+              <div className="st"><span>عدد الكشوف</span><bdi>{s.count}</bdi></div>
+              <div className="st"><span>المدفوع</span><bdi>{money(Number(s.paid))}</bdi></div>
+              <div className="st"><span>المتبقي</span><bdi>{money(Number(s.remaining))}</bdi></div>
+            </section>
+          ))}
+          {preview.blocked ? <p className="alert err" role="alert">{preview.blocked}</p> :
+            <p className="exp">سيُحذف الاشتراك وبياناته ودفعاته من الأقسام الموضّحة أعلاه. لا يمكن التراجع عن الحذف.</p>}
+        </>
+      )}
+      <div className="actions">
+        <button type="button" className="btn ghost" onClick={close} disabled={busy}>إلغاء</button>
+        <button type="button" className="btn confirm-remove" disabled={busy || !preview || !!preview.blocked}
+          onClick={remove}>نعم، احذف العائلة</button>
+      </div>
+    </div>
   );
 }

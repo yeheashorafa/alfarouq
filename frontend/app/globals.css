@@ -293,7 +293,8 @@ background:var(--n9)}
 .collection-table th:first-child{width:24%;text-align:right;padding-inline-start:15px}
 .collection-table.monthly th:first-child{width:55%}
 .collection-table.weekly th:nth-child(3){width:17%}
-.collection-table.weekly th:last-child{width:14%}
+.collection-table.weekly th:last-child{width:20%}
+.collection-table.monthly th:last-child{width:26%}
 .family-entry{border-bottom:1px solid var(--line)}
 .family-entry:nth-of-type(even){background:#f8fafc}
 .family-entry:focus-within{background:#eef5fc}
@@ -309,11 +310,29 @@ background:var(--n9)}
 .reading-save .text-action:first-child{color:var(--inc);font-weight:700}
 .entry-extra{background:#eef3f9;text-align:start!important;padding:12px!important}
 .entry-extra .period-picker label{flex:1 1 160px;text-align:start}
-.pay-button{border:1px solid transparent;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;gap:4px;font:inherit;font-weight:700;min-height:38px;width:min(100%,105px);padding:4px}
-.pay-button.due{color:#fff;background:#b62539}
-.pay-button.due:disabled{color:#a61b2e;border-color:#efb7bf;background:#fff0f2}
-.pay-button.done{color:white;background:#146b48}
-.pay-button.none{color:var(--muted);background:#e9edf2}
+.payment-choice{display:flex;gap:5px;align-items:stretch;justify-content:center;flex-wrap:wrap}
+.payment-choice button{display:inline-flex;align-items:center;justify-content:center;border-radius:8px;gap:3px;font:inherit;font-weight:700;min-height:39px;flex:1 1 56px;max-width:106px;line-height:1.35;padding:5px 2px}
+.payment-choice .pay-button{border:1px solid #84bda8;background:#eff9f4;color:#106144}
+.payment-choice .unpaid-button{border:1px solid #e2a3ab;background:#fff6f7;color:#a52032}
+.pay-button[aria-pressed=true]{background:#146b48;color:#fff;border-color:#146b48}
+.unpaid-button[aria-pressed=true]{background:#b62539;color:#fff;border-color:#b62539}
+.payment-choice button:disabled{cursor:default}
+.payment-choice button:not(:disabled):active{transform:translateY(1px)}
+.row-payment small{display:block;margin-top:3px}
+.part-paid{color:#845009;font-weight:600}
+.family-actions{align-items:center}
+.entry-extra .family-actions{margin-bottom:8px}
+.btn.remove-family{background:#fff6f7;color:#9c1e2d;border:1px solid #e2a3ab}
+.btn.confirm-remove{background:#aa2031;color:#fff}
+.family-dialog{width:min(460px,94vw)}
+.family-dialog .actions button{flex:1 1 auto}
+.family-caption{font-weight:600;color:var(--sky);margin:6px 0 12px}
+.family-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:9px}
+.family-dialog .input:disabled{color:#475467;background:#eaeef3;opacity:1}
+.family-dialog .alert{margin:10px 0}
+.removal section{padding:12px;border-radius:10px;background:#f5f8fb;margin-block:8px}
+.family-tools summary{color:var(--sky);text-decoration:underline}
+.family-tools .actions{margin-block:6px}
 .row-payment .pay-link{display:block;margin:auto;min-height:26px;font-size:13px;text-decoration:underline}
 .pay-dialog{width:min(400px,94vw);max-height:90dvh;color:var(--text);background:white;border:none;border-radius:16px;padding:20px;box-shadow:0 14px 60px #0a213531}
 .pay-dialog::backdrop{background:#11213480}
@@ -393,7 +412,13 @@ background:var(--n9)}
  .weekly .row-rate:before{content:"سعر " attr(data-unit) " "}
  .weekly .new-reading .input{padding-inline:1px;font-size:15px}
  .family-name small{font-size:11px}
- .pay-button{min-height:42px;font-size:13px}
+ .payment-choice{gap:4px}
+ .payment-choice button{min-height:36px;font-size:13px;padding:4px 1px}
+ .collection-table.monthly th:last-child{width:33%}
+ .family-actions .btn,.family-tools .btn{padding-inline:5px;font-size:13px}
+ .building .family-tools .actions>*{flex:1 1 auto}
+ .family-dialog{padding:15px}
+ .family-dialog .btn{padding-inline:8px}
  .building .entry-extra label{flex-basis:100%}
  .movements .fgrid,.movement-main{grid-template-columns:repeat(2,minmax(0,1fr))}
  .movement-main label:last-child{grid-column:1/-1}

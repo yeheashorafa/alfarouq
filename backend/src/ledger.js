@@ -4,6 +4,8 @@ const { balances, cents, decimal } = require('./accounting');
 async function ledger(q, department, familyId = null) {
   const rows = await q.all(
     `SELECT c.*,p.starts,p.ends,p.rate,p.unit,p.status,p.department,s.opening_due,f.reference_code,
+   (SELECT MAX(x.id) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+     WHERE x.charge_id=c.id AND r.payment_id IS NULL) AS last_payment_id,
    COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
      WHERE x.charge_id=c.id AND r.payment_id IS NULL),0) AS paid,
    COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
@@ -23,11 +25,16 @@ async function families(q, d) {
   const entries = await ledger(q, d);
   const latest = new Map(entries.map((c) => [c.family_id, c]));
   const result = await q.all(
-    `SELECT f.id,f.name,f.location,f.reference_code,s.active,s.initial_reading,s.opening_due
+    `SELECT f.id,f.name,f.location,f.reference_code,s.active,s.initial_reading,s.opening_due,
+ EXISTS(SELECT 1 FROM building_subscriptions other WHERE other.family_id=f.id AND other.department<>s.department) AS shared
  FROM building_families f JOIN building_subscriptions s ON s.family_id=f.id WHERE s.department=? ORDER BY f.name,f.id`,
     [d]
   );
-  return result.map((r) => ({ ...r, remaining: latest.get(r.id)?.remaining ?? r.opening_due }));
+  const closed = new Set(entries.filter(row => row.status === 'closed').map(row => row.family_id));
+  return result.map((r) => ({
+    ...r, shared: Boolean(r.shared), has_closed: closed.has(r.id),
+    remaining: latest.get(r.id)?.remaining ?? r.opening_due,
+  }));
 }
 async function cash(q, d) {
   const collected = await q.get(
@@ -55,6 +62,26 @@ async function cash(q, d) {
     transfers,
   };
 }
+// Handovers are pooled per department. Reserve active receipts oldest first.
+// With department writes serialized, payment IDs give a stable order even when
+// two receipts have the same timestamp. A later receipt cannot free an older one.
+async function touchesHandover(q, department, firstPaymentId) {
+  const row = await q.get(
+    `SELECT
+       (SELECT COALESCE(SUM(t.amount),0) FROM building_transfers t
+        WHERE t.department=? AND t.status IN ('pending','accepted')) AS committed,
+       COALESCE(SUM(x.amount),0) AS earlier
+     FROM building_payments x
+     JOIN building_charges c ON c.id=x.charge_id
+     JOIN building_periods p ON p.id=c.period_id
+     LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+     WHERE p.department=? AND r.payment_id IS NULL AND x.id<?`,
+    [department, department, firstPaymentId]
+  );
+  // If even one cent of the earliest affected receipt is committed, block the entire action.
+  return cents(row.earlier) < cents(row.committed);
+}
+
 async function statement(q, d, id) {
   const family = await q.get(
     `SELECT f.id,f.name,f.reference_code,s.active,s.initial_reading,s.opening_due FROM building_families f
@@ -88,4 +115,4 @@ async function statement(q, d, id) {
     adjustment: sum('adjustment'),
   };
 }
-module.exports = { ledger, families, cash, statement };
+module.exports = { ledger, families, cash, statement, touchesHandover };
