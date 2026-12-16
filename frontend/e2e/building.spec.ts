@@ -536,11 +536,15 @@ test('council reads each week and month, hides private text and keeps its chosen
   test.setTimeout(100000);
   await login(page,'admin');
   await expect(page.locator('.audit-cards .activity')).toHaveCount(5);
-  await expect(page.locator('.fund-split .kpi')).toHaveCount(4);
+  await expect(page.locator('.fund-split .kpi')).toHaveCount(6);
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي المياه'})).toContainText('40 ₪');
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي الخدمات'})).toContainText('128 ₪');
   const summary=await (await page.request.get('/api/admin/summary')).json();
   await page.request.post('/api/auth/logout',{data:{}});
   await page.goto('/r/'+summary.token);
-  await expect(page.locator('.fund-split .kpi')).toHaveCount(4);
+  await expect(page.locator('.fund-split .kpi')).toHaveCount(6);
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي المياه'})).toContainText('40 ₪');
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي الخدمات'})).toContainText('128 ₪');
   await expect(page.locator('.audit-cards')).toHaveCount(0);
   await button(page,'الوضع الداكن').click();
   const nav=page.getByRole('navigation',{name:'صفحات المجلس'});

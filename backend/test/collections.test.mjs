@@ -463,6 +463,8 @@ test('two fund categories, manual classification and separate council statements
   const view = pub+'/council/';
   assert.deepEqual((await request(null,pub)).buckets,s.buckets);
   assert.deepEqual(s.buckets.other,{income:200,expense:125.5});
+  assert.equal(s.buckets.services.net,930);
+  assert.equal(s.buckets.water.net,30);
   const list = await request(finance,'/admin/transactions?uncategorized=1');
   assert.equal(list.uncategorized,2);
   const old = list.list.find(r => r.amount === 200);
@@ -477,6 +479,8 @@ test('two fund categories, manual classification and separate council statements
   const next = await summary(finance);
   assert.equal(next.balance,s.balance);
   assert.equal(next.buckets.water.income,s.buckets.water.income+200);
+  assert.equal(next.buckets.water.net,230);
+  assert.equal(next.buckets.services.net,s.buckets.services.net);
   const payer = s.payers.find(p=>p.name==='أبو آدم الحلاق');
   const manual = {type:'income',date:'2026-05-11',payer_id:payer.id,note:'ملاحظة خاصة بالمالي',amount:19.8,
     category:'مياه',request_id:randomUUID()};
@@ -528,4 +532,20 @@ test('news is public, moderated, separate from money and safe on retries and con
   await request(finance,post,{revision:2},200,'DELETE');
   assert.equal((await request(null,'/news')).items.length,0);
   assert.equal((await request(admin,'/admin/summary')).balance,balance);
+});
+
+test('net cards use active classified cash only, including negative values and cent-level corrections', async () => {
+  const summary = () => request(finance,'/admin/summary');
+  const before = await summary();
+  const tx = {type:'expense',date:'2026-05-15',payer_id:code.karim_water.id,
+    amount:Number((before.buckets.water.net+0.01).toFixed(2)),category:'مياه',request_id:randomUUID()};
+  const {id} = await request(finance,'/admin/transactions',tx,201);
+  const updated = await summary();
+  assert.equal(updated.buckets.water.net,-0.01);
+  assert.equal(updated.buckets.services.net,before.buckets.services.net);
+  assert.deepEqual((await request(null,'/public/'+updated.token)).buckets,updated.buckets);
+  await patch(finance,'/admin/transactions/'+id,{...tx,amount:before.buckets.water.net});
+  assert.equal((await summary()).buckets.water.net,0);
+  await request(finance,'/admin/transactions/'+id+'/cancel',{reason:'انتهاء الاختبار'});
+  assert.deepEqual((await summary()).buckets,before.buckets);
 });

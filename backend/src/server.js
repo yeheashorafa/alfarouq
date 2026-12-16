@@ -153,7 +153,9 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
     const key = t.category === 'مياه' ? 'water' : t.category === 'خدمات' ? 'services' : 'other';
     buckets[key][t.type] += minor(t.amount);
   }
-  for (const v of Object.values(buckets)) {
+  for (const [key,v] of Object.entries(buckets)) {
+    // The opening balance and legacy categories do not belong to either fund.
+    if (key !== 'other') v.net = money(v.income - v.expense);
     v.income = money(v.income);
     v.expense = money(v.expense);
   }
