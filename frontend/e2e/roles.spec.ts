@@ -33,7 +33,7 @@ test('admin and editor workflows on isolated data',async({page})=>{
  for(const name of ['أبو كريم الشرفا خدمات','أبو كريم الشرفا مياه','أبو آدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) await expect(page.getByLabel('مسؤول الدفع')).toContainText(name);
  await expect(page.getByRole('button',{name:'حفظ الحركة'})).toBeDisabled();
  await page.getByLabel('مسؤول الدفع').selectOption({label:'أبو كريم الشرفا خدمات'});
- await page.getByLabel('البند',{exact:true}).selectOption({label:'حارس العمارة'});
+ await page.getByLabel('البند',{exact:true}).selectOption({label:'خدمات'});
  await page.getByLabel('المبلغ (₪)').fill('12.34');
  await page.getByLabel('ملاحظة داخلية').fill('QA transaction');
  await page.getByRole('button',{name:'حفظ الحركة'}).click();
@@ -45,7 +45,7 @@ test('admin and editor workflows on isolated data',async({page})=>{
  await page.getByLabel('التاريخ',{exact:true}).fill('2026-02-01');
  await page.getByRole('button',{name:'− مصروف'}).click();
  await page.getByLabel('مسؤول الدفع').selectOption({label:'أبو آدم الحلاق'});
- await page.getByLabel('البند',{exact:true}).selectOption({label:'كهرباء'});
+ await page.getByLabel('البند',{exact:true}).selectOption({label:'مياه'});
  await page.getByLabel('ملاحظة داخلية').fill('QA edited transaction');
  await page.getByRole('button',{name:'حفظ التعديل'}).click();
  await expect(page.getByRole('row').filter({hasText:'QA edited transaction'})).toContainText('25.5');

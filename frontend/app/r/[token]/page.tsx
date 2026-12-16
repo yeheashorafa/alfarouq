@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import CouncilNav from '@/components/CouncilNav';
 import Dashboard from '@/components/Dashboard';
 import { api } from '@/lib/api';
 import { fmtDateTime, money } from '@/lib/format';
@@ -24,6 +25,7 @@ export default function PublicPage() {
 
   return (
     <>
+      <CouncilNav token={token} />
       <header className="hero">
         <div className="container">
           <div className="hrow">

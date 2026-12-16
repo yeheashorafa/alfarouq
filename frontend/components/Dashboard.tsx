@@ -19,6 +19,16 @@ function Kpi({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: 
   );
 }
 
+function Activity({ title, entries }: {title:string; entries:Summary['audit']}) {
+  return <section className="card activity">
+    <h3>{title}</h3>
+    {!entries.length ? <p className="muted">لا توجد تعديلات مسجلة بعد.</p> :
+      <ul className="log" tabIndex={0} aria-label={title}>
+        {entries.map(a => <li key={a.id}><div>{a.details}<span>{fmtDateTime(a.at)}{a.author && ' · '+a.author}</span></div></li>)}
+      </ul>}
+  </section>;
+}
+
 export default function Dashboard({ d, showBalance = false }: { d: Summary; showBalance?: boolean }) {
   const series = useMemo(() => d.monthly.map((m) => ({ ...m, label: `${monthName(m.month)} ${m.month.slice(0,4)}` })), [d.monthly]);
   const cur = d.monthly[d.monthly.length - 1];
@@ -40,6 +50,22 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
         <Kpi tone="navy" icon={<Receipt size={22} />} label="عدد الحركات" value={String(d.count)} sub="الحركات الفعّالة" />
       </section>
 
+      {d.buckets && <>
+        <section className="fund-split" aria-label="تفاصيل المياه والخدمات">
+          <Kpi tone="inc" icon={<ArrowDownLeft />} label="مدخول المياه" value={money(d.buckets.water.income)} />
+          <Kpi tone="inc" icon={<ArrowDownLeft />} label="مدخول الخدمات" value={money(d.buckets.services.income)} />
+          <Kpi tone="exp" icon={<ArrowUpRight />} label="مصروف المياه" value={money(d.buckets.water.expense)} />
+          <Kpi tone="exp" icon={<ArrowUpRight />} label="مصروف الخدمات" value={money(d.buckets.services.expense)} />
+        </section>
+        {(d.buckets.other.income>0 || d.buckets.other.expense>0) && (
+          <div className="card legacy-total">
+            <strong>غير مصنّف ضمن الإجمالي</strong>
+            <span>مدخول <bdi>{money(d.buckets.other.income)}</bdi></span>
+            <span>مصروف <bdi>{money(d.buckets.other.expense)}</bdi></span>
+            {showBalance && d.auditGroups && <Link className="back-link" href="/admin/transactions?uncategorized=1">تصنيف البنود</Link>}
+          </div>
+        )}
+      </>}
       <PublicMovements rows={rows} />
       {empty ? (
         <div className="card empty">لا توجد حركات مسجلة بعد. ستظهر هنا الأرقام والرسوم فور إضافة أول حركة.</div>
@@ -102,7 +128,7 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
             })}
           </section>}
 
-          <section className={showBalance ? "row r21" : "row"}>
+          <section className="row">
             <div className="card">
               <h3>نمو الرصيد</h3>
               <div className="chart">
@@ -118,18 +144,19 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
                 </ResponsiveContainer>
               </div>
             </div>
-            {showBalance && <div className="card">
-              <h3>سجل التعديلات</h3>
-              <ul className="log" tabIndex={0} aria-label="سجل التعديلات">
-                {d.audit.map((a) => (
-                  <li key={a.id}><div>{a.details}<span>{fmtDateTime(a.at)}{a.author ? ` · ${a.author}` : ''}</span></div></li>
-                ))}
-              </ul>
-            </div>}
           </section>
 
         </>
       )}
+      {showBalance && <div className="audit-cards">
+        <Activity title="سجل التعديلات" entries={d.audit} />
+        {d.auditGroups && <>
+          <Activity title="سجل تعديلات أبو العز شحادة (مياه داخلي)" entries={d.auditGroups.water_internal} />
+          <Activity title="سجل تعديلات أبو آدم الحلاق (مياه خارجي)" entries={d.auditGroups.water_external} />
+          <Activity title="سجل تعديلات أبو مصعب صبح (خدمات)" entries={d.auditGroups.services} />
+          <Activity title="سجل تعديلات أبو كريم الشرفا (مياه وخدمات)" entries={d.auditGroups.finance} />
+        </>}
+      </div>}
     </>
   );
 }

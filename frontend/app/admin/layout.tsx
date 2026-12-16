@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
+import ThemeButton from '@/components/ThemeButton';
+import { Newspaper } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowLeftRight, LayoutDashboard, LogOut, Settings, Users, Droplets, Building2, KeyRound } from 'lucide-react';
@@ -23,7 +25,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, [isLogin, router]);
 
   useEffect(() => { if (!isLogin && user && isDepartment(user.role) && path !== '/admin/building/'+user.role && path !== '/admin/account') router.replace('/admin/building/'+user.role); }, [user,path,isLogin,router]);
-  if (isLogin) return <>{children}</>;
+  if (isLogin) return <><div className="login-theme"><ThemeButton/></div>{children}</>;
   if (!ready || !user) return <div className="center"><div className="spinner" /></div>;
 
   const scoped = isDepartment(user.role);
@@ -33,6 +35,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: '/admin/transactions', label: 'الحركات', icon: ArrowLeftRight },
     ...(user.role === 'admin' ? [{ href: '/admin/users', label: 'المستخدمون', icon: Users }] : []),
     ...(manager ? [{ href: '/admin/building', label: 'الأقسام', icon: Building2 }] : []),
+    ...(manager ? [{href:'/admin/news',label:'أخبارنا',icon:Newspaper}] : []),
     { href: '/admin/settings', label: 'الإعدادات', icon: Settings },
   ];
   const logout = async () => { await api('/api/auth/logout', { method: 'POST', body: {} }); router.replace('/admin/login'); };
@@ -50,7 +53,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <div className="me"><div><b>{user.name}</b><small>{roleLabels[user.role]}</small></div>
             <button onClick={logout} aria-label="تسجيل الخروج"><LogOut size={18} /></button></div>
         </aside>
-        <main className="main">{!scoped || path === "/admin/building/"+user.role || path === "/admin/account" ? children : null}</main>
+        <main className="main"><div className="admin-theme"><ThemeButton/></div>{!scoped || path === "/admin/building/"+user.role || path === "/admin/account" ? children : null}</main>
         <nav className="bottom">
           {nav.map((n) => (
             <Link key={n.href} href={n.href} className={path === n.href || (n.href==='/admin/building' && path.startsWith(n.href+'/')) ? 'on' : ''}><n.icon size={21} /><span>{n.label}</span></Link>

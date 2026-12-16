@@ -14,10 +14,8 @@ import {
   type Charge,
   type Family,
   type Person,
-  type Funds,
   type Run,
 } from '@/lib/operations';
-import { CashTotals, Handover } from './BuildingSummary';
 import BuildingFamilies, { AddFamily, FamilyDialog, type FamilyAction } from './BuildingFamilies';
 import { ReportExports } from './ReportExports';
 import { PeriodPanel, PriceFields, SheetHeader, SheetStats } from './CollectionTable';
@@ -27,7 +25,6 @@ type Bundle = {
   families: Family[];
   directory: Person[];
   periods: Period[];
-  funds: Funds;
   detail?: { period: Period; rows: Charge[] };
 };
 export type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
@@ -37,7 +34,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     services = d === 'services',
     admin = user?.role === 'admin',
     manager = admin || user?.role === 'finance';
-  const [panel, setPanel] = useState<'sheet' | 'families' | 'cash'>('sheet'),
+  const [panel, setPanel] = useState<'sheet' | 'families'>('sheet'),
     [adding, setAdding] = useState(false),
     [data, setData] = useState<Bundle | null>(null),
     [busy, setBusy] = useState(false);
@@ -53,16 +50,15 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const url = base + '/' + d;
   const load = useCallback(async () => {
     const version = ++seq.current;
-    const [family, { periods }, funds] = await Promise.all([
+    const [family, { periods }] = await Promise.all([
       api<{ families: Family[]; directory: Person[] }>(url + '/families'),
       api<{ periods: Period[] }>(url + '/periods'),
-      api<Funds>(url + '/transfers'),
     ]);
     const id = periods.some((p) => p.id === selection.current) ? selection.current : periods[0]?.id;
     const detail = id ? await api<NonNullable<Bundle['detail']>>(base + '/period/' + id) : undefined;
     if (version === seq.current) {
       selection.current = id;
-      setData({ ...family, periods, funds, detail });
+      setData({ ...family, periods, detail });
     }
   }, [url]);
   useEffect(() => {
@@ -179,7 +175,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       <div className="head top sheet-head">
         <h2>
           {services ? <Building2 aria-hidden /> : <Droplets aria-hidden />}
-          {panel === 'sheet' ? departmentLabels[d] : panel === 'families' ? 'إدارة العائلات' : 'تسليم الأموال'}
+          {panel === 'sheet' ? departmentLabels[d] : 'إدارة العائلات'}
         </h2>
         {panel === 'sheet' ? (
           <div className="sheet-nav">
@@ -200,9 +196,6 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                 <button disabled={busy} onClick={() => go('families')}>
                   إدارة العائلات
                 </button>
-                <button disabled={busy} onClick={() => go('cash')}>
-                  تسليم الأموال
-                </button>
               </div>
             </details>
           </div>
@@ -212,6 +205,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
           </button>
         )}
       </div>
+      {panel === 'sheet' && <p className="collection-note">هذا الكشف لإثبات التحصيل فقط. يسجّل المالي المبلغ في الصندوق عند استلامه.</p>}
       <div className="building-notice">
         {error && (
           <div role="alert" className="alert err">
@@ -307,47 +301,6 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               />
             </>
           )}
-          {panel === 'cash' && (
-            <>
-              <CashTotals funds={data.funds} />
-              <section className="card">
-                <h3>تسليم الأموال</h3>
-                <p className="muted">يُضاف المبلغ للصندوق بعد تأكيد استلامه.</p>
-                <form
-                  className="period-picker"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const form = e.currentTarget;
-                    const amount = Number(new FormData(form).get('amount'));
-                    if (await post(url + '/transfers', { amount }, 'تم إرسال طلب التسليم')) form.reset();
-                  }}
-                >
-                  <label>
-                    مبلغ التسليم
-                    <input
-                      className="input"
-                      name="amount"
-                      type="number"
-                      min=".01"
-                      max={Math.min(1e7, data.funds.available)}
-                      step=".01"
-                      required
-                    />
-                  </label>
-                  <button className="btn gold" disabled={busy || data.funds.available <= 0}>
-                    إرسال طلب تسليم
-                  </button>
-                </form>
-              </section>
-              <section className="card">
-                <h3>سجل التسليمات</h3>
-                {!data.funds.transfers.length && <p className="muted">لا توجد تسليمات بعد.</p>}
-                {data.funds.transfers.map((t) => (
-                  <Handover key={t.id} t={t} manager={manager} busy={busy} run={run} />
-                ))}
-              </section>
-            </>
-          )}
           {panel === 'families' && (
             <div className="actions">
               <a className="btn ghost sm" href={url + '/excel/families'} download>
@@ -355,13 +308,6 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               </a>
               <a className="btn ghost sm" href={url + '/excel/balances'} download>
                 تصدير الأرصدة Excel
-              </a>
-            </div>
-          )}
-          {panel === 'cash' && (
-            <div>
-              <a className="btn ghost sm" href={url + '/excel/transfers'} download>
-                تصدير التسليمات Excel
               </a>
             </div>
           )}
@@ -435,7 +381,7 @@ function NewPeriod({
                   <tr key={f.id} className="entry-main">
                     <th className="family-name" scope="row">
                       <details className="family-tools">
-                        <summary>{f.name} <small>{f.reference_code}</small></summary>
+                        <summary>{f.name}</summary>
                         {familyActions(f.id)}
                       </details>
                     </th>
