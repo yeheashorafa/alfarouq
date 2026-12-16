@@ -612,3 +612,21 @@ test('authors and named recipients retain their identity even when someone else 
   assert.ok(after.audit.some(a=>a.action==='add' && a.author==='كاتب سابق'));
   assert.equal((await request(admin,'/admin/transactions')).list.find(t=>t.id===id).created_by_name,'كاتب سابق');
 });
+
+test('recheck a disabled user when a named movement is posted after the delete prompt opened',async()=>{
+  const users = '/admin/users', username='late_recipient', name='مسؤول تجريبي مستقل';
+  await request(admin,users,{username,name,password,role:'editor'},201);
+  const user = async () => (await request(admin,users)).users.find(u=>u.username===username);
+  const path = users+'/'+(await user()).id;
+  await patch(admin,path,{active:false});
+  assert.equal((await user()).can_delete,true);
+  const payer = await request(admin,'/admin/payers',{name,duty:'خدمات'},201);
+  const tx = await request(finance,'/admin/transactions',{
+    type:'expense',category:'خدمات',amount:5,date:'2025-01-02',payer_id:payer.id,request_id:randomUUID()
+  },201);
+  await request(admin,path,{username,confirm:true},409,'DELETE');
+  await request(finance,'/admin/transactions/'+tx.id+'/cancel',{reason:'إلغاء تجريبي'});
+  assert.equal((await user()).can_delete,false);
+  await request(admin,path,{username,confirm:true},409,'DELETE');
+  assert.equal((await user()).active,0);
+});
