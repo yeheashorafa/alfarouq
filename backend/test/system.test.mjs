@@ -110,7 +110,12 @@ test(
         assert.equal(funds.collected,60.5);
         assert.equal(funds.accepted,0);
         await req('admin/transactions',manual);
-        if (checkNews) assert.equal((await req('news')).items[0].id,post.id);
+        if (checkNews) {
+          const published = (await req('news')).items;
+          assert.equal(published.length,1);
+          assert.equal(published[0].id,post.id);
+          assert.equal(published[0].body,'خبر بعد الاستعادة');
+        }
         const summary = await req('admin/summary');
         assert.equal(summary.count, 1);
         assert.equal(summary.balance, 45.5);

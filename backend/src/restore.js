@@ -65,7 +65,10 @@ async function restore(connection, snapshot) {
         const values = columns.map((c) => {
           const v = row[c.Field];
           if (v !== null && !['string', 'number'].includes(typeof v)) throw Error('Invalid field');
-          return c.Type.startsWith('timestamp') ? new Date(v) : v;
+          if (v === null || !c.Type.startsWith('timestamp')) return v;
+          const stamp = new Date(v);
+          if (!Number.isFinite(stamp.getTime())) throw Error('Invalid timestamp in ' + table);
+          return stamp;
         });
         await connection.execute(sql, values);
         count++;
