@@ -8,7 +8,7 @@ import { fmtDateTime } from '@/lib/format';
 import { roleLabels } from '@/lib/building';
 import type { Role } from '@/lib/types';
 
-type U = { id: number; username: string; name: string; role: Role; active: number; created_at: string };
+type U = { id: number; username: string; name: string; role: Role; active: number; can_delete: boolean; created_at: string };
 
 export default function UsersPage() {
   const { user } = useAuth();
@@ -31,6 +31,23 @@ export default function UsersPage() {
     try { await api(`/api/admin/users/${id}`, { method: 'PATCH', body }); setReset(null); flash(true, ok); load(); }
     catch (x) { flash(false, (x as Error).message); }
   };
+
+  const [removing, setRemoving] = useState<number | null>(null);
+  async function remove(u: U) {
+    if (removing !== null || !u.can_delete || u.active || u.id === user?.id) return;
+    if (!confirm('هل أنت متأكد من حذف حساب ' + u.name + ' (' + u.username + ')؟\nلا يمكن التراجع عن الحذف. سيتاح اسم الدخول لحساب جديد.')) return;
+    setRemoving(u.id);
+    try {
+      await api('/api/admin/users/' + u.id, { method: 'DELETE', body: { confirm: true, username: u.username } });
+      setUsers(list => list.filter(item => item.id !== u.id));
+      flash(true, 'حُذف حساب ' + u.name);
+    } catch (e) {
+      flash(false, (e as Error).message);
+      void load().catch(() => {});
+    } finally {
+      setRemoving(null);
+    }
+  }
 
   return (
     <>
@@ -66,7 +83,13 @@ export default function UsersPage() {
                   ) : (
                     <span className="inl">
                       <button className="btn sm ghost" onClick={() => setReset({ id: u.id, pw: '' })}>كلمة مرور</button>
-                      {u.id !== user?.id && <button className="btn sm ghost" onClick={() => patch(u.id, { active: !u.active }, u.active ? 'تم التعطيل' : 'تم التفعيل')}>{u.active ? 'تعطيل' : 'تفعيل'}</button>}
+                      {u.id !== user?.id && <button disabled={removing === u.id} className="btn sm ghost" onClick={() => patch(u.id, { active: !u.active }, u.active ? 'تم التعطيل' : 'تم التفعيل')}>{u.active ? 'تعطيل' : 'تفعيل'}</button>}
+                      {!u.active && !u.can_delete && <small className="muted">له بيانات مسجّلة، يمكن تعطيله فقط</small>}
+                      {u.can_delete && !u.active && u.id !== user?.id && (
+                        <button className="btn sm danger" disabled={removing !== null} onClick={() => void remove(u)}>
+                          {removing === u.id ? 'جارٍ الحذف…' : 'حذف الحساب'}
+                        </button>
+                      )}
                     </span>
                   )}
                 </td>

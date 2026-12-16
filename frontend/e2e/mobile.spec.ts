@@ -53,5 +53,7 @@ test('mobile touch: enter an open meter reading manually, settle and verify afte
   await expect(page.locator('.bottom')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.locator('.bottom').getByRole('link', { name: 'الأقسام' }).tap();
-  await expect(page.getByRole('heading', { name: 'كشوف التحصيل' })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/building$/);
+  await expect(page.getByRole('heading', { name: 'كشوف التحصيل', level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'تصدير كشوف التحصيل', level: 3, exact: true })).toBeVisible();
 });

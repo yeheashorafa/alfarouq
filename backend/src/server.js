@@ -126,7 +126,7 @@ route(app, 'post', '/api/auth/password', auth, async (req, res) => {
 const number = value => Number(value ?? 0);
 const minor = value => Math.round(number(value) * 100);
 const money = cents => cents / 100;
-const { sharedPayer } = require('./payer-accounts');
+const { sharedPayer, normalize } = require('./payer-accounts');
 const transactionSelect = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name FROM transactions t JOIN payers p ON p.id=t.payer_id';
 const amounts = rows => rows.map(row => ({ ...row, amount: number(row.amount) }));
 
@@ -153,7 +153,9 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
     const key = t.category === 'مياه' ? 'water' : t.category === 'خدمات' ? 'services' : 'other';
     buckets[key][t.type] += minor(t.amount);
   }
-  for (const v of Object.values(buckets)) {
+  for (const [key,v] of Object.entries(buckets)) {
+    // The opening balance and legacy categories do not belong to either fund.
+    if (key !== 'other') v.net = money(v.income - v.expense);
     v.income = money(v.income);
     v.expense = money(v.expense);
   }
@@ -360,8 +362,38 @@ route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
   });
   res.json({ ok: true });
 });
+const protectedUser = 'لهذا الحساب سجلات أو بيانات باسمه. يمكن تعطيله فقط.';
+async function checkUsers(q, id) {
+  // These references include cancelled and reversed records. The log also covers
+  // readings, family changes and other writes that have no separate author column.
+  const users = await q.all(`SELECT u.id,u.username,u.name,u.role,u.active,u.created_at,
+    (EXISTS(SELECT 1 FROM audit_log WHERE user_id=u.id)
+     OR EXISTS(SELECT 1 FROM transactions WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM transaction_requests WHERE user_id=u.id)
+     OR EXISTS(SELECT 1 FROM building_payments WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM building_transfers WHERE created_by=u.id OR accepted_by=u.id)
+     OR EXISTS(SELECT 1 FROM building_adjustments WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM building_payment_reversals WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM building_imports WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM news_posts WHERE created_by=u.id OR updated_by=u.id)) AS linked
+    FROM users u` + (id ? ' WHERE u.id=?' : ' ORDER BY u.id'), id ? [id] : []);
+  // Legacy payer identities are separate from logins. Also protect the named
+  // recipient of a movement recorded by another user, including both Karim funds.
+  const payers = await q.all(`SELECT p.name,p.account_code FROM payers p
+    WHERE EXISTS(SELECT 1 FROM transactions WHERE payer_id=p.id)
+       OR EXISTS(SELECT 1 FROM building_departments b WHERE b.payer_id=p.id AND (
+         EXISTS(SELECT 1 FROM building_periods WHERE department=b.code)
+         OR EXISTS(SELECT 1 FROM building_subscriptions WHERE department=b.code)
+         OR EXISTS(SELECT 1 FROM building_transfers WHERE department=b.code)))`);
+  const key = name => normalize(name).toLowerCase();
+  const named = new Set(payers.map(p => key(p.name)).filter(Boolean));
+  if (payers.some(p => p.account_code)) named.add(key('أبو كريم الشرفا'));
+  return users.map(({linked,...u}) => ({
+    ...u, can_delete: !u.active && !linked && !named.has(key(u.name))
+  }));
+}
 route(admin, 'get', '/users', adminOnly, async (req, res) =>
-  res.json({ users: await db.all('SELECT id,username,name,role,active,created_at FROM users ORDER BY id') }));
+  res.json({ users: await db.transaction(q => checkUsers(q)) }));
 route(admin, 'post', '/users', adminOnly, async (req, res) => {
   const { username = '', name = '', password = '', role = 'editor' } = req.body || {};
   if (typeof username !== 'string' || !/^[a-z0-9_.-]{3,30}$/i.test(username)) return bad(res, 'اسم المستخدم: 3-30 حرفًا إنجليزيًا أو أرقام');
@@ -404,6 +436,33 @@ route(admin, 'patch', '/users/:id', adminOnly, async (req, res) => {
       await q.run('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', [hash, id]);
       await log(req.user.id, 'user', 'أُعيد تعيين كلمة مرور: ' + user.name, q);
     }
+  });
+  res.json({ ok: true });
+});
+route(admin, 'delete', '/users/:id', adminOnly, async (req, res) => {
+  if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
+  const id = Number(req.params.id);
+  if (id === req.user.id) return bad(res, 'لا يمكنك حذف حسابك');
+  if (req.body?.confirm !== true || typeof req.body.username !== 'string')
+    return bad(res, 'أكّد حذف الحساب أولًا');
+  await db.transaction(async q => {
+    // Take locks in the same order as activation and role changes.
+    const admins = await q.all("SELECT id FROM users WHERE active=1 AND role='admin' ORDER BY id FOR UPDATE");
+    if (!admins.some(u => u.id === req.user.id)) throw new HttpError(403, 'هذه الصلاحية للمدير فقط');
+    const user = await q.get('SELECT id,name,username,active FROM users WHERE id=? FOR UPDATE', [id]);
+    if (!user) throw new HttpError(404, 'المستخدم غير موجود');
+    if (user.active) throw new HttpError(409, 'عطّل الحساب قبل حذفه');
+    if (user.username !== req.body.username) throw new HttpError(409, 'تغيّر الحساب، حدّث الصفحة');
+    const [checked] = await checkUsers(q, id);
+    if (!checked.can_delete) throw new HttpError(409, protectedUser);
+    try {
+      await q.run('DELETE FROM users WHERE id=? AND active=0', [id]);
+    } catch (error) {
+      // A concurrent reference or a foreign key added in a later migration also blocks deletion.
+      if (error.code === 'ER_ROW_IS_REFERENCED_2') throw new HttpError(409, protectedUser);
+      throw error;
+    }
+    await log(req.user.id, 'user', 'حُذف حساب المستخدم ' + user.name + ' (#' + id + ')', q);
   });
   res.json({ ok: true });
 });

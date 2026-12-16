@@ -14,9 +14,19 @@ function Kpi({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: 
   return (
     <div className="card kpi">
       <div className={`ico ${tone}`}>{icon}</div>
-      <div><small>{label}</small><b>{value}</b>{sub && <em>{sub}</em>}</div>
+      <div><small>{label}</small><b><bdi>{value}</bdi></b>{sub && <em>{sub}</em>}</div>
     </div>
   );
+}
+
+function FundCards({label, fund}:{label:string; fund:{income:number;expense:number;net?:number}}) {
+  // Also work during a rolling upgrade when the API only returns the two totals.
+  const net = fund.net ?? (Math.round(fund.income*100)-Math.round(fund.expense*100))/100;
+  return <>
+    <Kpi tone="inc" icon={<ArrowDownLeft />} label={'مدخول '+label} value={money(fund.income)} />
+    <Kpi tone="exp" icon={<ArrowUpRight />} label={'مصروف '+label} value={money(fund.expense)} />
+    <Kpi tone={net<0?'exp':net>0?'inc':'sky'} icon={<Wallet />} label={'صافي '+label} value={money(net)} />
+  </>;
 }
 
 function Activity({ title, entries }: {title:string; entries:Summary['audit']}) {
@@ -52,10 +62,8 @@ export default function Dashboard({ d, showBalance = false }: { d: Summary; show
 
       {d.buckets && <>
         <section className="fund-split" aria-label="تفاصيل المياه والخدمات">
-          <Kpi tone="inc" icon={<ArrowDownLeft />} label="مدخول المياه" value={money(d.buckets.water.income)} />
-          <Kpi tone="inc" icon={<ArrowDownLeft />} label="مدخول الخدمات" value={money(d.buckets.services.income)} />
-          <Kpi tone="exp" icon={<ArrowUpRight />} label="مصروف المياه" value={money(d.buckets.water.expense)} />
-          <Kpi tone="exp" icon={<ArrowUpRight />} label="مصروف الخدمات" value={money(d.buckets.services.expense)} />
+          <FundCards label="المياه" fund={d.buckets.water}/>
+          <FundCards label="الخدمات" fund={d.buckets.services}/>
         </section>
         {(d.buckets.other.income>0 || d.buckets.other.expense>0) && (
           <div className="card legacy-total">

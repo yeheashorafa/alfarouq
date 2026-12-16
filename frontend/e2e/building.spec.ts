@@ -114,6 +114,7 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
 }) => {
   test.setTimeout(160000);
   await login(page, 'services');
+  await expect(page.getByRole('button',{name:'إضافة أسبوع قديم'})).toHaveCount(0);
   await expect(page.getByRole('table', { name: 'كشف الشهر' })).toBeVisible();
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await button(page, 'إضافة عائلة').click();
@@ -124,7 +125,12 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
   await button(page, 'حفظ العائلة').click();
   await saved(page, 'تمت إضافة العائلة');
   await checkWidths(page, 'services subscriptions');
+  await button(page,'إضافة شهر قديم').click();
+  await expect(page.locator('input[type=month]')).toHaveCount(1);
+  await page.getByLabel('الشهر', { exact: true }).fill('2024-02');
+  await expect(page.locator('.period-range')).toContainText('29/02/2024');
   await page.getByLabel('الشهر', { exact: true }).fill('2026-01');
+  await expect(page.locator('.period-range')).toContainText('31/01/2026');
   await expect(page.getByLabel('سعر الخدمات')).toHaveValue('50');
   await button(page, 'ابدأ الشهر').click();
   await saved(page, 'تم فتح الشهر');
@@ -241,7 +247,13 @@ for (const d of ['water_internal', 'water_external']) {
     await page.getByLabel('قراءة العداد السابقة').fill('10.125');
     await button(page, 'حفظ العائلة').click();
     await saved(page, 'تمت إضافة العائلة');
+    await button(page,'إضافة أسبوع قديم').click();
+    await expect(page.locator('input[type=date]')).toHaveCount(1);
+    await expect(button(page,'ابدأ الأسبوع')).toBeDisabled();
+    await page.getByLabel('بداية الأسبوع').fill('2024-02-22');
+    await expect(page.locator('.period-range')).toContainText('29/02/2024');
     await page.getByLabel('بداية الأسبوع').fill('2026-04-01');
+    await expect(page.locator('.period-range')).toContainText('08/04/2026');
     await page.getByLabel('سعر الكوب').fill('2');
     await button(page, 'ابدأ الأسبوع').click();
     await saved(page, 'تم فتح الأسبوع');
@@ -281,6 +293,10 @@ for (const d of ['water_internal', 'water_external']) {
     await button(page, 'إنهاء الأسبوع').click();
     await saved(page);
     await expect(page.getByLabel('بداية الأسبوع')).toHaveValue('2026-04-08');
+    await expect(page.getByLabel('بداية الأسبوع')).toHaveAttribute('min','2026-04-08');
+    await page.getByLabel('بداية الأسبوع').fill('2026-04-07');
+    await expect(button(page,'ابدأ الأسبوع')).toBeDisabled();
+    await page.getByLabel('بداية الأسبوع').fill('2026-04-08');
     await button(page, 'ابدأ الأسبوع').click();
     await saved(page, 'تم فتح الأسبوع');
     await expect(card).toContainText('4.38 ₪');
@@ -536,11 +552,15 @@ test('council reads each week and month, hides private text and keeps its chosen
   test.setTimeout(100000);
   await login(page,'admin');
   await expect(page.locator('.audit-cards .activity')).toHaveCount(5);
-  await expect(page.locator('.fund-split .kpi')).toHaveCount(4);
+  await expect(page.locator('.fund-split .kpi')).toHaveCount(6);
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي المياه'})).toContainText('40 ₪');
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي الخدمات'})).toContainText('128 ₪');
   const summary=await (await page.request.get('/api/admin/summary')).json();
   await page.request.post('/api/auth/logout',{data:{}});
   await page.goto('/r/'+summary.token);
-  await expect(page.locator('.fund-split .kpi')).toHaveCount(4);
+  await expect(page.locator('.fund-split .kpi')).toHaveCount(6);
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي المياه'})).toContainText('40 ₪');
+  await expect(page.locator('.fund-split .kpi').filter({hasText:'صافي الخدمات'})).toContainText('128 ₪');
   await expect(page.locator('.audit-cards')).toHaveCount(0);
   await button(page,'الوضع الداكن').click();
   const nav=page.getByRole('navigation',{name:'صفحات المجلس'});
@@ -630,4 +650,40 @@ test('news photos publish, filter, edit and disappear after removal without a co
   await page.goto('/news');
   await expect(page.getByText('لا توجد أخبار منشورة حتى الآن.')).toBeVisible();
   expect((await page.request.get(url)).status()).toBe(404);
+});
+
+test('admin disables an account, can dismiss the prompt and then remove it', async ({page}) => {
+  await login(page, 'admin');
+  const username = usersPrefix + 'remove';
+  const response = await page.request.post('/api/admin/users', {
+    data: { name: 'حساب مؤقت', username, password, role: 'editor' }
+  });
+  expect(response.status()).toBe(201);
+  const namedUser = usersPrefix + 'karim';
+  const named = await page.request.post('/api/admin/users', {
+    data: {name:'أبو كريم الشرفا',username:namedUser,password,role:'finance'}
+  });
+  expect(named.status()).toBe(201);
+  await page.goto('/admin/users');
+  const protectedRow = page.locator('tbody tr').filter({hasText:namedUser});
+  await protectedRow.getByRole('button',{name:'تعطيل'}).click();
+  await expect(protectedRow).toContainText('له بيانات مسجّلة');
+  await expect(protectedRow.getByRole('button',{name:'حذف الحساب'})).toHaveCount(0);
+  const row = page.locator('tbody tr').filter({hasText:username});
+  const remove = row.getByRole('button',{name:'حذف الحساب'});
+  await expect(row).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await row.getByRole('button',{name:'تعطيل'}).click();
+  await expect(remove).toBeVisible();
+  await checkWidths(page,'disabled user');
+  page.removeAllListeners('dialog');
+  page.once('dialog', dialog => dialog.dismiss());
+  await remove.click();
+  await expect(row).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('tbody tr').filter({hasText:'qa_admin'})).toBeVisible();
+  await expect(row).toHaveCount(0);
 });

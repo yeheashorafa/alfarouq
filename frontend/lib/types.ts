@@ -15,7 +15,7 @@ export type Summary = {
   recent: Tx[];
   movements?: Movement[];
   audit: { id: number; action: string; details: string; author: string | null; at: string }[];
-  buckets?: Record<'services'|'water'|'other', {income:number;expense:number}>;
+  buckets?: Record<'services'|'water'|'other', {income:number;expense:number;net?:number}>;
   auditGroups?: Record<Department|'finance',Summary['audit']>;
   token?: string;
 };
