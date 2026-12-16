@@ -24,7 +24,7 @@ test('mobile touch: enter an open meter reading manually, settle and verify afte
   expect(add.status()).toBe(201);
   await page.goto('/admin/building/water_internal');
   const btn = (name: string) => page.getByRole('button', { name, exact: true });
-  const card = page.locator('.family-entry').filter({ hasText: 'M-008' });
+  const card = page.locator('.family-entry').filter({ hasText: 'اختبار الهاتف' });
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await expect(card).toContainText('125.500');
   await card.getByLabel('القراءة الحالية').fill('127.5');
@@ -53,5 +53,5 @@ test('mobile touch: enter an open meter reading manually, settle and verify afte
   await expect(page.locator('.bottom')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.locator('.bottom').getByRole('link', { name: 'الأقسام' }).tap();
-  await expect(page.getByRole('heading', { name: 'التحصيل والتسليم' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'كشوف التحصيل' })).toBeVisible();
 });

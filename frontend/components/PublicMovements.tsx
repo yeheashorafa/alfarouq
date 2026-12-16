@@ -78,7 +78,7 @@ export default function PublicMovements({ rows }: { rows: Movement[] }) {
       <div className="movement-main">
         <label>
           مسؤول الدفع
-          <select className="input" {...bind('payer')}>
+          <select className="input" aria-label="مسؤول الدفع" {...bind('payer')}>
             <option value="">كل المسؤولين</option>
             {payers.map((name) => (
               <option key={name}>{name}</option>

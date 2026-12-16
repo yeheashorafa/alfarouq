@@ -1,4 +1,4 @@
-export const CATEGORIES = ['تعبئة مياه', 'خدمات', 'صيانة', 'كهرباء', 'نظافة', 'حارس العمارة', 'أخرى'];
+export const CATEGORIES = ['خدمات', 'مياه'];
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 export const money = (n: number) => `${n.toLocaleString('en-US', { maximumFractionDigits: 2 })} ₪`;
 export const monthName = (ym: string) => MONTHS[Number(ym.slice(5, 7)) - 1];

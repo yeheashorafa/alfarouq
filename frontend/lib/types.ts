@@ -1,6 +1,6 @@
 export type Tx = {
   id: number; type: 'income' | 'expense'; amount: number; date: string; category: string;
-  note: string | null; status: 'active' | 'cancelled'; cancel_reason: string | null;
+  original_category?: string; note: string | null; status: 'active' | 'cancelled'; cancel_reason: string | null;
   payer_id: number; payer_name: string; account_code?: AccountCode; transfer_id?: number | null; created_by_name?: string | null;
 };
 type AccountCode = 'karim_services' | 'karim_water' | 'karim_review' | null;
@@ -15,6 +15,8 @@ export type Summary = {
   recent: Tx[];
   movements?: Movement[];
   audit: { id: number; action: string; details: string; author: string | null; at: string }[];
+  buckets?: Record<'services'|'water'|'other', {income:number;expense:number}>;
+  auditGroups?: Record<Department|'finance',Summary['audit']>;
   token?: string;
 };
 export type Department = 'water_internal' | 'water_external' | 'services';

@@ -109,7 +109,7 @@ test.beforeEach(async ({ page }) => {
   page.on('dialog', async (dialog) => dialog.accept(dialog.type() === 'prompt' ? 'تصحيح الدفعة' : undefined));
 });
 
-test('services to finance: pay carried debt in full, hand over, verify public privacy and statement', async ({
+test('services to finance: pay carried debt in full, enter cash manually, verify public privacy and statement', async ({
   page,
 }) => {
   test.setTimeout(160000);
@@ -118,8 +118,8 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await button(page, 'إضافة عائلة').click();
   await page.getByLabel('اسم العائلة').fill('سجل التحصيل الخاص');
-  await page.getByText('رقم الشقة أو دين سابق').click();
-  await page.getByLabel('رقم الشقة أو المرجع').fill('S-007');
+  await page.getByText('دين سابق أو استثناء').click();
+  await expect(page.getByLabel('رقم الشقة أو المرجع')).toHaveCount(0);
   await page.getByLabel('الدين السابق').fill('15');
   await button(page, 'حفظ العائلة').click();
   await saved(page, 'تمت إضافة العائلة');
@@ -128,11 +128,11 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   await expect(page.getByLabel('سعر الخدمات')).toHaveValue('50');
   await button(page, 'ابدأ الشهر').click();
   await saved(page, 'تم فتح الشهر');
-  const card = page.locator('.family-entry').filter({ hasText: 'S-007' });
+  const card = page.locator('.family-entry').filter({ hasText: 'سجل التحصيل الخاص' });
   await expect(page.locator('.collection-table thead th')).toHaveText(['اسم العائلة', 'سعر الخدمات', 'الدفع']);
   await expect(card).toContainText('15 ₪');
   await expect(card).toContainText('50 ₪');
-  await partialPayment(page, 'S-007', '20');
+  await partialPayment(page, 'سجل التحصيل الخاص', '20');
   await saved(page, 'تم تسجيل الدفعة');
   await expect(card).toContainText('دفع جزئي');
   await button(page, 'إنهاء الشهر').click();
@@ -160,7 +160,7 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   await exportFile(page, 'PDF');
   const firstSheet = readSheet(await exportFile(page, 'Excel'));
   expect(
-    firstSheet.some((r: { values: string[] }) => r.values.includes('S-007') && r.values.includes('100'))
+    firstSheet.some((r: { values: string[] }) => r.values.includes('سجل التحصيل الخاص') && r.values.includes('100'))
   ).toBeTruthy();
   await preview(page, 'services', '.sheet-page');
   await checkWidths(page, 'services settled invoice');
@@ -171,36 +171,38 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
   await expect(page.locator('.statement')).toContainText('120 ₪');
   await expect(button(page, 'إلغاء الدفعة')).toHaveCount(0);
   const data = await downloadSheet(page, 'تنزيل كشف Excel');
-  expect(data[2].values[13]).toBe('0');
+  expect(data[2].values[12]).toBe('0');
   await checkWidths(page, 'family statement');
   await button(page, 'العودة للجدول').click();
   await page.getByText('المزيد', { exact: true }).click();
-  await button(page, 'تسليم الأموال').click();
-  await page.getByLabel('مبلغ التسليم').fill('120');
-  await button(page, 'إرسال طلب تسليم').click();
-  await saved(page, 'تم إرسال طلب التسليم');
-  await expect(page.locator('.handover')).toContainText('بانتظار الاستلام');
-  await expect(button(page, 'تأكيد الاستلام')).toHaveCount(0);
+  await expect(button(page,'تسليم الأموال')).toHaveCount(0);
+  await expect(button(page,'تأكيد الاستلام')).toHaveCount(0);
   await page.goto(ops + 'water_internal');
   await expect(page).toHaveURL(/building\/services$/);
   await button(page, 'تسجيل الخروج').click();
   await expect(page).toHaveURL(/login$/);
   await login(page, 'finance');
   await page.goto('/admin/building');
-  const target = page.locator('.handover').filter({ hasText: 'V2 services' });
-  await expect(target).toContainText('120 ₪');
-  await checkWidths(page, 'finance handover inbox');
+  await expect(page.getByRole('heading',{name:'كشوف التحصيل'})).toBeVisible();
+  await expect(page.locator('.section-card').filter({hasText:'أبو مصعب صبح'})).toContainText('120 ₪');
+  await expect(page.locator('.handover')).toHaveCount(0);
+  await checkWidths(page, 'finance collections');
   await accessibility(page);
   const initial = await (await page.request.get('/api/admin/summary')).json();
-  await target.getByRole('button', { name: 'تأكيد الاستلام' }).click();
-  await saved(page, 'تم الاستلام وتسجيل المدخول');
-  await expect(target).toHaveCount(0);
+  expect(initial.buckets.services.income).toBe(0);
+  await page.goto('/admin/transactions');
+  await page.getByRole('combobox',{name:'مسؤول الدفع',exact:true}).selectOption({label:'أبو مصعب صبح'});
+  await expect(page.locator('#transaction-category option')).toHaveText(['خدمات','مياه']);
+  await page.getByLabel('المبلغ (₪)').fill('120');
+  await page.getByLabel('التاريخ',{exact:true}).fill('2026-02-28');
+  await page.getByLabel('ملاحظة داخلية').fill('استلام خاص من المسؤول');
+  await button(page,'حفظ الحركة').click();
+  await expect(page.getByRole('row').filter({hasText:'استلام خاص من المسؤول'})).toBeVisible();
   const after = await (await page.request.get('/api/admin/summary')).json();
   expect(after.balance - initial.balance).toBe(120);
-  await page.goto('/admin/transactions');
-  await expect(page.getByText(/تسليم معتمد/).first()).toBeVisible();
+  expect(after.buckets.services.income).toBe(120);
   const exported = await downloadSheet(page, 'تصدير كل الحركات Excel');
-  expect(exported.some((r: { values: string[] }) => r.values[3] === '120' && r.values[10])).toBeTruthy();
+  expect(exported.some((r: { values: string[] }) => r.values[3] === '120' && !r.values[10])).toBeTruthy();
   await page.goto('/r/' + after.token);
   await expect(page.getByText('الرصيد الحالي للصندوق')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(
@@ -213,7 +215,7 @@ test('services to finance: pay carried debt in full, hand over, verify public pr
     .selectOption({ label: 'أبو مصعب صبح' });
   await expect(movements).toContainText('أبو مصعب صبح');
   await expect(movements).not.toContainText('غير مصنّف');
-  await expect(movements).toContainText('تسليم الخدمات');
+  await expect(movements).toContainText('حركة يدوية');
   await page.getByLabel('نوع الحركة').selectOption('expense');
   await expect(movements).toHaveCount(0);
   await button(page, 'مسح الفلاتر').click();
@@ -232,10 +234,10 @@ for (const d of ['water_internal', 'water_external']) {
     await expect(page.getByRole('table', { name: 'كشف الأسبوع' })).toBeVisible();
     await expect(page.locator('input[type=file]')).toHaveCount(0);
     await button(page, 'إضافة عائلة').click();
-    const ref = d === 'water_internal' ? 'I-22' : 'E-22';
-    await page.getByLabel('اسم العائلة').fill('اشتراك عداد');
-    await page.getByText('رقم الشقة أو دين سابق').click();
-    await page.getByLabel('رقم الشقة أو المرجع').fill(ref);
+    const ref = d === 'water_internal' ? 'اشتراك عداد داخلي' : 'اشتراك عداد خارجي';
+    await page.getByLabel('اسم العائلة').fill(ref);
+    await page.getByText('دين سابق أو استثناء').click();
+  await expect(page.getByLabel('رقم الشقة أو المرجع')).toHaveCount(0);
     await page.getByLabel('قراءة العداد السابقة').fill('10.125');
     await button(page, 'حفظ العائلة').click();
     await saved(page, 'تمت إضافة العائلة');
@@ -285,8 +287,8 @@ for (const d of ['water_internal', 'water_external']) {
     await expect(card).toContainText('12.250');
     await expect(page.locator('input[type=file]')).toHaveCount(0);
     const rows = readSheet(await exportFile(page, 'Excel'));
-    expect(rows[3].values[1]).toBe(ref);
-    expect(rows[3].values[7]).toBe('4.38');
+    expect(rows[3].values[0]).toBe(ref);
+    expect(rows[3].values[6]).toBe('4.38');
     await page.getByLabel('الفترة', { exact: true }).selectOption({ index: 1 });
     await expect(card).toContainText('6.38 ₪');
     await exportFile(page, 'PDF');
@@ -308,8 +310,8 @@ test('admin adds a family manually, exports the selected departments, applies su
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await button(page, 'إضافة عائلة').click();
   await page.getByLabel('اسم العائلة').fill('تجربة يدوية');
-  await page.getByText('رقم الشقة أو دين سابق').click();
-  await page.getByLabel('رقم الشقة أو المرجع').fill('X-99');
+  await page.getByText('دين سابق أو استثناء').click();
+  await expect(page.getByLabel('رقم الشقة أو المرجع')).toHaveCount(0);
   await page.getByLabel('الدين السابق').fill('25');
   await button(page, 'حفظ العائلة').click();
   await saved(page, 'تمت إضافة العائلة');
@@ -317,7 +319,7 @@ test('admin adds a family manually, exports the selected departments, applies su
     await button(page, 'ابدأ الشهر').click();
     await saved(page, 'تم فتح الشهر');
   }
-  const card = page.locator('.family-entry').filter({ hasText: 'X-99' });
+  const card = page.locator('.family-entry').filter({ hasText: 'تجربة يدوية' });
   await card.locator('.family-toggle').click();
   await card.getByText('تعديل المبلغ').click();
   await card.getByLabel('مبلغ التعديل').fill('5');
@@ -325,11 +327,11 @@ test('admin adds a family manually, exports the selected departments, applies su
   await card.getByRole('button', { name: 'حفظ التعديل' }).click();
   await saved(page, 'تم تعديل المبلغ');
   await expect(card).toContainText('-5 ₪');
-  await partialPayment(page, 'X-99', '2');
+  await partialPayment(page, 'تجربة يدوية', '2');
   await saved(page, 'تم تسجيل الدفعة');
   await page.getByText('المزيد', { exact: true }).click();
   await button(page, 'إدارة العائلات').click();
-  const f = page.locator('.family').filter({ hasText: 'X-99' });
+  const f = page.locator('.family').filter({ hasText: 'تجربة يدوية' });
   await f.getByRole('button', { name: 'كشف الحساب' }).click();
   await f.getByRole('button', { name: 'إلغاء الدفعة' }).click();
   await saved(page, 'تم إلغاء الدفعة');
@@ -346,7 +348,7 @@ test('admin adds a family manually, exports the selected departments, applies su
   expect((pdf.toString('latin1').match(/\/Type \/Page /g) || []).length).toBeGreaterThanOrEqual(number);
   await page.getByLabel('مسؤول التحصيل').selectOption('services');
   expect(
-    readSheet(await exportFile(page, 'Excel')).some((r: { values: string[] }) => r.values.includes('X-99'))
+    readSheet(await exportFile(page, 'Excel')).some((r: { values: string[] }) => r.values.includes('تجربة يدوية'))
   ).toBeTruthy();
   await page.goto('/admin/users');
   await expect(page.getByText('V2 finance').first()).toBeVisible();
@@ -415,6 +417,13 @@ test('finance moves an entry between accounts without duplicating cash and expor
 test('review link, card and button disappear after the last classification', async ({ page }) => {
   await login(page, 'finance');
   const before = await (await page.request.get('/api/admin/summary')).json();
+  await page.getByRole('link',{name:'تصنيف البنود'}).click();
+  await expect(page.getByRole('heading',{name:'حركات غير مصنّفة'})).toBeVisible();
+  const legacy = page.getByRole('row').filter({hasText:'عملية تجريبية قديمة'});
+  await expect(legacy).toContainText('أخرى');
+  await expect(legacy.getByRole('button',{name:'مياه',exact:true})).toBeVisible();
+  await expect(legacy.getByRole('button',{name:'خدمات',exact:true})).toBeVisible();
+  await page.goto('/admin');
   await page.getByRole('link', { name: 'مراجعة الحركات (1)' }).click();
   await expect(page.getByRole('heading', { name: 'حركات أبو كريم بحاجة لمراجعة' })).toBeVisible();
   await page
@@ -429,6 +438,7 @@ test('review link, card and button disappear after the last classification', asy
   await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا خدمات' })).toBeVisible();
   await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا مياه' })).toBeVisible();
   await expect(page.locator('.payer').filter({ hasText: 'بحاجة لمراجعة' })).toHaveCount(0);
+  await expect(page.locator('.legacy-total')).toHaveCount(0);
   await page
     .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
     .selectOption({ label: 'أبو كريم الشرفا خدمات' });
@@ -487,7 +497,7 @@ test('collector edits a test family and confirms removal only after checking the
   await original.locator('.family-toggle').click();
   await original.getByRole('button',{name:'تعديل البيانات'}).click();
   await dialog.getByLabel('اسم العائلة').fill('اسم تجريبي جديد');
-  await dialog.getByLabel('رقم الشقة أو المرجع').fill('QA-71');
+  await expect(page.getByLabel('رقم الشقة أو المرجع')).toHaveCount(0);
   await dialog.getByLabel('أول قراءة للعداد').fill('23.5');
   await dialog.getByLabel('الدين عند إضافة العائلة').fill('4.75');
   await dialog.getByLabel('القراءة الحالية').fill('26.5');
@@ -495,7 +505,7 @@ test('collector edits a test family and confirms removal only after checking the
   await button(page,'حفظ التعديل').click();
   await saved(page,'تم حفظ التعديلات');
   await page.reload();
-  const edited = page.locator('.family-entry').filter({hasText:'QA-71'});
+  const edited = page.locator('.family-entry').filter({hasText:'اسم تجريبي جديد'});
   await expect(edited).toContainText('اسم تجريبي جديد');
   await expect(edited).toContainText('دين سابق 4.75 ₪');
   await expect(edited.locator('.prior-reading')).toHaveText('23.500');
@@ -511,7 +521,7 @@ test('collector edits a test family and confirms removal only after checking the
   await expect(edited).toBeVisible();
   await page.getByText('المزيد',{exact:true}).click();
   await button(page,'إدارة العائلات').click();
-  const family = page.locator('.family').filter({hasText:'QA-71'});
+  const family = page.locator('.family').filter({hasText:'اسم تجريبي جديد'});
   await family.getByRole('button',{name:'حذف العائلة'}).click();
   await dialog.getByRole('button',{name:'نعم، احذف العائلة'}).click();
   await saved(page,'تم حذف العائلة');
@@ -519,5 +529,105 @@ test('collector edits a test family and confirms removal only after checking the
   await page.reload();
   await expect(page.getByRole('table',{name:'كشف الأسبوع'})).toBeVisible();
   await expect(edited).toHaveCount(0);
-  await expect(page.locator('.family-entry').filter({hasText:'E-22'})).toBeVisible();
+  await expect(page.locator('.family-entry').filter({hasText:'اشتراك عداد خارجي'})).toBeVisible();
+});
+
+test('council reads each week and month, hides private text and keeps its chosen theme',async ({page})=>{
+  test.setTimeout(100000);
+  await login(page,'admin');
+  await expect(page.locator('.audit-cards .activity')).toHaveCount(5);
+  await expect(page.locator('.fund-split .kpi')).toHaveCount(4);
+  const summary=await (await page.request.get('/api/admin/summary')).json();
+  await page.request.post('/api/auth/logout',{data:{}});
+  await page.goto('/r/'+summary.token);
+  await expect(page.locator('.fund-split .kpi')).toHaveCount(4);
+  await expect(page.locator('.audit-cards')).toHaveCount(0);
+  await button(page,'الوضع الداكن').click();
+  const nav=page.getByRole('navigation',{name:'صفحات المجلس'});
+  for (const [link,title,name] of [['أبو آدم','المياه الخارجية','اشتراك عداد خارجي'],['أبو العز','المياه الداخلية','اشتراك عداد داخلي'],['أبو مصعب','الخدمات','سجل التحصيل الخاص']]){
+    await nav.getByRole('link',{name:link}).click();
+    await expect(page.locator('.council-title')).toContainText(title);
+    await expect(page.locator('.council-table')).toContainText(name);
+    const selector=page.locator('.council-tools select');
+    await expect(selector.locator('option')).toHaveCount(2);
+    await selector.selectOption({index:1});
+    await expect(page.locator('.council-table')).toContainText(name);
+    await expect(page.locator('.council-table button,.council-table input')).toHaveCount(0);
+    await checkWidths(page,'council '+title);
+    await button(page,'العائلات').click();
+    await expect(page.locator('.council-table')).toContainText('الاشتراك');
+    await page.getByLabel('بحث عن عائلة').fill(name);
+    await expect(page.locator('.council-table tbody tr')).toHaveCount(1);
+  }
+  await nav.getByRole('link',{name:'أبو كريم'}).click();
+  await expect(page.locator('.council-title')).toContainText('أبو كريم الشرفا');
+  await expect(page.locator('.movements')).toBeVisible();
+  await page.getByRole('combobox',{name:'مسؤول الدفع',exact:true}).selectOption({label:'أبو مصعب صبح'});
+  await expect(page.locator('.movement-totals')).toContainText('120 ₪');
+  await expect(page.locator('body')).not.toContainText(/استلام خاص|ملاحظة داخلية|سجل التحصيل الخاص/);
+  await page.reload();
+  await expect(button(page,'الوضع الفاتح')).toBeVisible();
+  await page.goto('/news');
+  await expect(button(page,'الوضع الفاتح')).toBeVisible();
+});
+
+test('news photos publish, filter, edit and disappear after removal without a council token',async ({page})=>{
+  test.setTimeout(100000);
+  await login(page,'finance');
+  await page.locator('.side').getByRole('link',{name:'أخبارنا'}).click();
+  await page.getByLabel('نوع المنشور').selectOption('notice');
+  await page.getByLabel('العنوان').fill('إعلان اختبار المنطقة');
+  await page.getByLabel('نص الخبر').fill('نص توضيحي للاختبار');
+  await page.locator('input[type=file]').setInputFiles('public/logo.jpg');
+  await expect(page.locator('.photo-editor img')).toHaveCount(1);
+  await button(page,'نشر الآن').click();
+  await expect(page.locator('.story')).toContainText('إعلان اختبار المنطقة');
+  await page.reload();
+  await button(page,'تعديل المنشور').click();
+  await page.getByLabel('العنوان').fill('تحديث تجريبي');
+  await button(page,'حفظ التعديلات').click();
+  await expect(page.locator('.story')).toContainText('تحديث تجريبي');
+  await page.request.post('/api/auth/logout',{data:{}});
+  await page.goto('/news');
+  const photo=page.locator('.news-cover img');
+  await expect(photo).toBeVisible();
+  await expect.poll(()=>photo.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const url=(await photo.getAttribute('src'))!;
+  await expect(page.locator('body')).not.toContainText(/تعديل المنشور|الصندوق|إدارة العائلات/);
+  await checkWidths(page,'news');
+  await preview(page,'community-news','.public-news');
+  await button(page,'الأخبار').click();
+  await expect(page.getByText('لا توجد نتائج مطابقة.')).toBeVisible();
+  await button(page,'الإعلانات').click();
+  await page.getByLabel('ابحث في الأخبار').fill('توضيحي');
+  await expect(page.locator('.story')).toContainText('تحديث تجريبي');
+  await button(page,'تكبير الصورة').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await button(page,'إغلاق').click();
+  await login(page,'admin');
+  await page.goto('/admin/news');
+  // Check an actual image uploaded by a browser survives a MySQL backup round trip.
+  const backup = await (await page.request.get('/api/admin/backup')).json();
+  const {createTestDatabase}=require('../../backend/test/mysql-test-env.cjs');
+  const {restore}=require('../../backend/src/restore');
+  const mysql=require('../../backend/node_modules/mysql2/promise');
+  const copy=await createTestDatabase();
+  let connection;
+  try {
+    const env=copy.env;
+    connection=await mysql.createConnection({host:env.DB_HOST,port:Number(env.DB_PORT),user:env.DB_USER,
+      password:env.DB_PASSWORD,database:env.DB_NAME,allowPublicKeyRetrieval:true,timezone:'Z'});
+    await restore(connection,backup);
+    const [[row]]=await connection.query('SELECT jpeg FROM news_images WHERE id=?',[Number(url.split('/').pop())]);
+    const apiBytes=await (await page.request.get(url)).body();
+    expect(Buffer.from(row.jpeg,'base64').equals(apiBytes)).toBeTruthy();
+  } finally {
+    if(connection) await connection.end();
+    await copy.cleanup();
+  }
+  await button(page,'حذف المنشور').click();
+  await expect(page.getByText('تم حذف الخبر')).toBeVisible();
+  await page.goto('/news');
+  await expect(page.getByText('لا توجد أخبار منشورة حتى الآن.')).toBeVisible();
+  expect((await page.request.get(url)).status()).toBe(404);
 });

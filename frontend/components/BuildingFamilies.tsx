@@ -47,16 +47,16 @@ export default function BuildingFamilies({ department: d, families, admin, manag
         <h3>العائلات ({families.length})</h3>
         <p className="muted">أي تغيير في الاشتراك يبدأ من الكشف القادم. يمكن تسديد الديون القديمة في أي وقت.</p>
         <label>
-          بحث بالاسم أو رقم الشقة
+          بحث بالاسم
           <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         {families
-          .filter((f) => (f.name + ' ' + f.reference_code).includes(search.trim()))
+          .filter((f) => f.name.includes(search.trim()))
           .map((f) => (
             <article className="family" key={f.id}>
               <div className="head">
                 <strong>
-                  {f.name} {f.reference_code}
+                  {f.name}
                 </strong>
                 <span className="tag">{f.active ? 'نشط' : 'مستثنى'}</span>
               </div>
@@ -223,7 +223,7 @@ export function AddFamily({
           const body = {
             ...(existing
               ? { family_id: Number(existing) }
-              : { name: fields.get('name'), reference_code: fields.get('ref') || '' }),
+              : { name: fields.get('name') }),
             initial_reading: Number(fields.get('initial') || 0),
             opening_due: Number(fields.get('opening') || 0),
             active: !fields.has('excluded'),
@@ -244,7 +244,7 @@ export function AddFamily({
               <option value="">كتابة اسم جديد</option>
               {directory.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} {f.reference_code}
+                  {f.name}
                 </option>
               ))}
             </select>
@@ -274,13 +274,7 @@ export function AddFamily({
           </label>
         )}
         <details>
-          <summary>{existing ? 'دين سابق أو استثناء' : 'رقم الشقة أو دين سابق'}</summary>
-          {!existing && (
-            <label>
-              رقم الشقة أو المرجع
-              <input name="ref" className="input" maxLength={60} />
-            </label>
-          )}
+          <summary>دين سابق أو استثناء</summary>
           <label>
             الدين السابق (₪)
             <input
@@ -333,7 +327,7 @@ export function FamilyDialog(props: DialogProps) {
     <dialog className="pay-dialog add-family family-dialog" ref={ref} aria-labelledby="family-title"
       onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
       <h3 id="family-title">{mode === 'edit' ? 'تعديل بيانات العائلة' : 'هل أنت متأكد من حذف العائلة؟'}</h3>
-      <p className="family-caption">{family.name} {family.reference_code} · {departmentLabels[props.department]}</p>
+      <p className="family-caption">{family.name} · {departmentLabels[props.department]}</p>
       {error && <p className="alert err" role="alert">{error}</p>}
       {mode === 'edit' ? <EditFamily {...props} /> : <RemoveFamily {...props} />}
     </dialog>
@@ -351,8 +345,8 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
     const changes: Record<string, unknown> = {};
     if (!sharedName) {
       const name = String(fields.get('name')).trim();
-      const reference_code = String(fields.get('ref')).trim();
-      if (name !== f.name || reference_code !== f.reference_code) Object.assign(changes, { name, reference_code });
+      const reference_code = f.reference_code;
+      if (name !== f.name) Object.assign(changes, { name, reference_code });
     }
     if (!locked) {
       const initial = Number(fields.get('initial'));
@@ -386,13 +380,10 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
         <label>اسم العائلة
           <input className="input" name="name" defaultValue={f.name} maxLength={120} disabled={sharedName} required />
         </label>
-        <label>رقم الشقة أو المرجع
-          <input className="input" name="ref" defaultValue={f.reference_code} maxLength={60} disabled={sharedName}/>
-        </label>
       </div>
       {f.shared && <small className="muted">{sharedName ?
-        'العائلة مشتركة مع قسم آخر. تعديل الاسم ورقم الشقة متاح للمدير والمالي.' :
-        'تعديل الاسم ورقم الشقة يشمل الخدمات والمياه الداخلية.'}</small>}
+        'العائلة مشتركة مع قسم آخر. تعديل الاسم متاح للمدير والمالي.' :
+        'تعديل الاسم يشمل الخدمات والمياه الداخلية.'}</small>}
       <div className="family-fields">
         {!services && <label>أول قراءة للعداد
           <input className="input" name="initial" type="number" inputMode="decimal" min="0" max="10000000000"

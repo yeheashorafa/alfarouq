@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import CouncilNav from '@/components/CouncilNav';
 import Dashboard from '@/components/Dashboard';
 import { api } from '@/lib/api';
 import { fmtDateTime, money } from '@/lib/format';
@@ -12,11 +13,20 @@ export default function PublicPage() {
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    let on = true;
-    const load = () => api<Summary>(`/api/public/${token}`).then((x) => { if (on) { setD(x); setErr(''); } }).catch((e) => { if (on) { setErr(e.message); if (e.status === 404 || e.status === 401) setD(null); } });
+    let latest = 0;
+    const load = async () => {
+      const request = ++latest;
+      try {
+        const result = await api<Summary>('/api/public/'+encodeURIComponent(token));
+        if (request===latest) {setD(result);setErr('');}
+      } catch(e) {
+        if (request===latest) {setD(null);setErr((e as Error).message);}
+      }
+    };
     load();
     const t = setInterval(load, 60000);
-    return () => { on = false; clearInterval(t); };
+    window.addEventListener('focus',load);
+    return () => { latest++; clearInterval(t); window.removeEventListener('focus',load); };
   }, [token]);
 
   if (err && !d) return <div className="center"><div className="card msg">{err}</div></div>;
@@ -24,6 +34,7 @@ export default function PublicPage() {
 
   return (
     <>
+      <CouncilNav token={token} />
       <header className="hero">
         <div className="container">
           <div className="hrow">

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Eye, Plus, Hand } from 'lucide-react';
 import Dashboard from '@/components/Dashboard';
@@ -12,13 +12,23 @@ export default function Overview() {
   const { user } = useAuth();
   const [error, setError] = useState('');
   const [d, setD] = useState<Summary | null>(null);
-  const load = () => { setError(''); api<Summary>('/api/admin/summary').then(setD).catch((e) => setError(e.message || 'تعذر تحميل البيانات')); };
+  const latest = useRef(0);
+  const load = () => {
+    const id = ++latest.current;
+    api<Summary>('/api/admin/summary').then(data => {
+      if (id === latest.current) {setD(data);setError('');}
+    }).catch(e => {
+      if (id === latest.current) setError(e.message || 'تعذر تحميل البيانات');
+    });
+  };
   useEffect(() => {
     load();
-    // A reviewer may have moved the last pending transaction in a different tab.
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
     window.addEventListener('focus', load);
     window.addEventListener('pageshow', load);
     return () => {
+      latest.current++;
+      clearInterval(timer);
       window.removeEventListener('focus', load);
       window.removeEventListener('pageshow', load);
     };

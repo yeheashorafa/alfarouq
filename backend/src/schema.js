@@ -24,7 +24,9 @@ const settlementTables = [
   'building_transfer_decisions',
   'building_imports',
 ];
-const tables = [...coreTables, ...buildingTables, ...settlementTables];
+const councilTables = ['transaction_origins','audit_scopes','news_posts','news_images'];
+const council = connection => sqlFile(connection, '007-council');
+const tables = [...coreTables, ...buildingTables, ...settlementTables, ...councilTables];
 
 async function sqlFile(connection, name) {
   const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', name + '.sql'), 'utf8');
@@ -60,4 +62,4 @@ async function collections(connection) {
     if (!columns.length) await connection.query('ALTER TABLE ' + table + ' ADD COLUMN ' + field + ' ' + type);
   }
 }
-module.exports = { core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };
+module.exports = { council, councilTables, core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };

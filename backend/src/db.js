@@ -92,6 +92,8 @@ function init() {
       }
       const upgrade = !(await q.get('SELECT version FROM schema_migrations WHERE version=6'));
       if (upgrade) await schema.collections(connection);
+      const council = !(await q.get('SELECT version FROM schema_migrations WHERE version=7'));
+      if (council) await schema.council(connection);
       await connection.beginTransaction();
       try {
         const defaults = [
@@ -137,6 +139,10 @@ function init() {
           await q.run("UPDATE building_periods SET unit='month' WHERE department='services'");
           await q.run('INSERT INTO schema_migrations(version) VALUES(6)');
         }
+        if (council) {
+          await require('./council').upgrade(q);
+          await q.run('INSERT INTO schema_migrations(version) VALUES(7)');
+        }
         await connection.commit();
       } catch (err) {
         await connection.rollback();
@@ -150,7 +156,7 @@ async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
   const tables = schema.tables;
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [6]))) {
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [7]))) {
     throw new Error('Required building migration missing');
   }
   await get('SELECT unit FROM building_periods LIMIT 1');

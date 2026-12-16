@@ -107,7 +107,7 @@ test('old cash is assigned once, disputed entries held for audited manager revie
   const path = '/admin/transactions/' + expense.id;
   const body = { expected_payer: expense.payer_id, payer_id: code.karim_services.id };
   await patch('editor', path + '/account', body, 403);
-  await patch('editor', path, { ...expense, payer_id: body.payer_id }, 409);
+  await patch('editor', path, { ...expense, category:'خدمات', payer_id: body.payer_id }, 409);
   await patch(finance, path + '/account', body);
   await patch(admin, path + '/account', body, 409);
   const next = await request(admin, '/admin/summary');
@@ -371,7 +371,9 @@ test('a handover prevents removing its cash by either action, including through 
   await patch(water,chargePath(c),{current_reading:3,note:''});
   await request(water,chargePath(c)+'/payment',{amount:12,request_id:randomUUID()});
   const funds=await request(water,url+'/transfers');
-  await request(water,url+'/transfers',{amount:funds.available, request_id:randomUUID()},201);
+  await request(water,url+'/transfers',{amount:funds.available, request_id:randomUUID()},410);
+  await db.run("INSERT INTO building_transfers(department,amount,request_id,created_by) SELECT ?,?,?,id FROM users WHERE role=? LIMIT 1",
+    [water,funds.available,randomUUID(),water]);
   await request(water,chargePath(c)+'/unpaid',paymentState(await lookup(water,id)),409);
   const path=url+'/families/'+id;
   const preview=await request(admin,path+'/removal?scope=all');
@@ -390,8 +392,9 @@ test('a later receipt cannot replace a reserved or accepted receipt, even for an
   };
   const funds = () => request(service, url + '/transfers');
   const reserve = async amount => {
-    await request(service, url + '/transfers', { amount, request_id: randomUUID() }, 201);
-    return root + 'transfer/' + (await funds()).transfers[0].id + '/decision';
+    const old = await db.run("INSERT INTO building_transfers(department,amount,request_id,created_by) SELECT ?,?,?,id FROM users WHERE role=? LIMIT 1",
+      [service,amount,randomUUID(),service]);
+    return old.insertId;
   };
   const first = await collect('دفعة محجوزة');
   const second = await collect('دفعة محجوزة جزئيًا');
@@ -412,12 +415,12 @@ test('a later receipt cannot replace a reserved or accepted receipt, even for an
   await protect(first);
   await protect(second);
   await db.run('UPDATE building_departments SET payer_id=? WHERE code=?', [code.karim_services.id, service]);
-  await request(finance, transfer, { status: 'accepted', date: '2026-04-30' });
+  await db.run("UPDATE building_transfers SET status='accepted' WHERE id=?",[transfer]);
   await protect(first);
   await protect(second);
   const hold = await reserve(55);
   await protect(later);
-  await request(finance, hold, { status: 'rejected', date: '2026-04-30' });
+  await db.run("UPDATE building_transfers SET status='rejected' WHERE id=?",[hold]);
   const path = url + '/families/' + later.family_id;
   const preview = await request(service, path + '/removal');
   assert.equal(preview.blocked, '');
@@ -451,4 +454,78 @@ test('switching a later month to unpaid keeps the earlier month and its payment 
   assert.equal(after.paid, '25.00');
   const preview = await request(service, url + '/families/' + id + '/removal');
   assert.match(preview.blocked, /مغلق/);
+});
+
+test('two fund categories, manual classification and separate council statements',async () => {
+  const summary = role => request(role,'/admin/summary');
+  const s = await summary(finance);
+  const pub = '/public/'+s.token;
+  const view = pub+'/council/';
+  assert.deepEqual((await request(null,pub)).buckets,s.buckets);
+  assert.deepEqual(s.buckets.other,{income:200,expense:125.5});
+  const list = await request(finance,'/admin/transactions?uncategorized=1');
+  assert.equal(list.uncategorized,2);
+  const old = list.list.find(r => r.amount === 200);
+  const fix = '/admin/transactions/'+old.id+'/category';
+  const args = {category:'مياه',expected_payer:old.payer_id,expected_category:old.category};
+  await patch('editor',fix,args,403);
+  await patch(finance,fix,args);
+  await patch(finance,fix,args,409);
+  const saved = (await request(finance,'/admin/transactions')).list.find(r => r.id===old.id);
+  assert.equal(saved.original_category, 'تعبئة مياه');
+  assert.equal(saved.category, 'مياه');
+  const next = await summary(finance);
+  assert.equal(next.balance,s.balance);
+  assert.equal(next.buckets.water.income,s.buckets.water.income+200);
+  const payer = s.payers.find(p=>p.name==='أبو آدم الحلاق');
+  const manual = {type:'income',date:'2026-05-11',payer_id:payer.id,note:'ملاحظة خاصة بالمالي',amount:19.8,
+    category:'مياه',request_id:randomUUID()};
+  await request(service,'/admin/transactions',manual,403);
+  await request(finance,'/admin/transactions',{...manual,category:'كهرباء'},400);
+  const tx = await request(finance,'/admin/transactions',manual,201);
+  assert.equal((await request(finance,'/admin/transactions',manual)).id,tx.id);
+  const results = await summary(admin);
+  assert.equal(results.buckets.water.income,next.buckets.water.income+19.8);
+  for (const k of ['water_external','finance'])
+    assert.ok(results.auditGroups[k].some(r=>r.details.includes(manual.note)));
+  assert.equal((await summary('editor')).auditGroups,undefined);
+  const financeView = await request(null,view+'finance');
+  assert.equal(financeView.movements.length,1);
+  assert.equal(financeView.movements[0].payer,payer.name);
+  assert.doesNotMatch(JSON.stringify(financeView),/ملاحظة خاصة|created_by|author_role/);
+  const inside = await request(null,view+water);
+  assert.ok(inside.rows.some(r=>r.reading==='92.500'));
+  assert.ok(inside.families.length);
+  assert.doesNotMatch(JSON.stringify(inside),/note|reference_code|تصحيح|payment_id|created_by|W-09/);
+  const serviceView=await request(null,view+service);
+  await request(null,view+water+'?period='+serviceView.period.id,undefined,404);
+  await request(null,view+'admin',undefined,404);
+  await request(null,view+service,{},404);
+  await request(admin,'/admin/share/regenerate',{});
+  await request(null,view+water,undefined,404);
+  assert.equal((await summary(admin)).balance,results.balance);
+});
+
+test('news is public, moderated, separate from money and safe on retries and concurrent edits',async () => {
+  const payload={title:'تحديث تجريبي',body:'تفاصيل الإعلان',kind:'notice',request_id:randomUUID()};
+  const url='/admin/news', balance=(await request(admin,'/admin/summary')).balance;
+  await request(null,url,payload,401);
+  for (const role of ['editor',water,service]) await request(role,url,payload,403);
+  await request(finance,url,{...payload,images:['PHN2Zy8+']},400);
+  await request(admin,url,{...payload,title:'  '},400);
+  const {id} = await request(finance,url,payload,201);
+  assert.equal((await request(finance,url,payload,201)).id,id);
+  assert.equal((await request(null,'/news?kind=notice')).items.length,1);
+  assert.equal((await request(null,'/news?kind=news')).items.length,0);
+  const post=url+'/'+id;
+  await patch(admin,post,{...payload,title:'عنوان مُعدّل',revision:1});
+  await patch(finance,post,{...payload,revision:1},409);
+  await patch(admin,post,{...payload,revision:2,images:[999]},409);
+  const list = await request(null,'/news?q='+encodeURIComponent('عنوان'));
+  assert.equal(list.items[0].revision,2);
+  assert.doesNotMatch(JSON.stringify(list),/request_id|created_by|updated_by|token|payload_hash/);
+  await request(admin,post,{revision:1},409,'DELETE');
+  await request(finance,post,{revision:2},200,'DELETE');
+  assert.equal((await request(null,'/news')).items.length,0);
+  assert.equal((await request(admin,'/admin/summary')).balance,balance);
 });

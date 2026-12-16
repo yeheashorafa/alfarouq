@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import type { Payer } from '@/lib/types';
 import { base, type Section, type Run } from '@/lib/operations';
 import { ManagerExports } from '@/components/ReportExports';
-import { Handover, Totals } from '@/components/BuildingSummary';
+import { Totals } from '@/components/BuildingSummary';
 import { money } from '@/lib/format';
 import { ArrowLeft, Droplets, Building2 } from 'lucide-react';
 export default function BuildingIndex() {
@@ -52,14 +52,14 @@ export default function BuildingIndex() {
     }
   };
   if (!allowed) return <p>غير مصرح</p>;
-  const total = (key: 'available' | 'collected' | 'pending' | 'accepted' | 'outstanding') =>
+  const total = (key: 'collected' | 'outstanding') =>
     sections.reduce((s, d) => s + Math.round(d[key] * 100), 0) / 100;
   return (
     <div className="building">
       <div className="head top">
         <div>
-          <h2>التحصيل والتسليم</h2>
-          <span className="muted">يُسجّل المدخول في الصندوق عند تأكيد الاستلام فقط.</span>
+          <h2>كشوف التحصيل</h2>
+          <span className="muted">التحصيل مسجّل في الكشوف. يسجّل المالي المبلغ المستلم يدويًا في الحركات.</span>
         </div>
         <button className="btn ghost" disabled={busy} onClick={() => void run(async () => {}, 'تم التحديث')}>
           تحديث
@@ -81,9 +81,6 @@ export default function BuildingIndex() {
           <Totals
             items={[
               ['إجمالي التحصيل', total('collected')],
-              ['قيد التسليم', total('pending')],
-              ['وصل للصندوق', total('accepted')],
-              ['متاح للتسليم', total('available')],
               ['مستحقات العائلات', total('outstanding')],
             ]}
           />
@@ -103,18 +100,6 @@ export default function BuildingIndex() {
                   <bdi>{money(s.collected)}</bdi>
                 </div>
                 <div className="st">
-                  <span>قيد التسليم</span>
-                  <bdi>{money(s.pending)}</bdi>
-                </div>
-                <div className="st">
-                  <span>المستلم</span>
-                  <bdi>{money(s.accepted)}</bdi>
-                </div>
-                <div className="st">
-                  <span>متاح للتسليم</span>
-                  <bdi>{money(s.available)}</bdi>
-                </div>
-                <div className="st">
                   <span>المستحقات</span>
                   <bdi>{money(s.outstanding)}</bdi>
                 </div>
@@ -129,7 +114,7 @@ export default function BuildingIndex() {
                         disabled={busy}
                         onChange={(e) => {
                           const payer_id = Number(e.target.value);
-                          if (payer_id && confirm('تغيير مسؤول الدفع للتسليمات القادمة؟'))
+                          if (payer_id && confirm('تغيير المسؤول المرتبط بهذا القسم؟'))
                             void run(() =>
                               api(base + '/' + s.department + '/payer', { method: 'PATCH', body: { payer_id } })
                             );
@@ -151,20 +136,6 @@ export default function BuildingIndex() {
             ))}
           </div>
           <ManagerExports sections={sections} />
-          <section className="card">
-            <h3>طلبات بانتظار الاستلام</h3>
-            {!total('pending') && <p className="muted">لا توجد طلبات معلّقة.</p>}
-            {sections.map((s) =>
-              s.transfers
-                .filter((t) => t.status === 'pending')
-                .map((t) => (
-                  <div key={t.id}>
-                    <h4>{departmentLabels[s.department]}</h4>
-                    <Handover t={t} run={run} busy={busy} manager />
-                  </div>
-                ))
-            )}
-          </section>
         </>
       )}
     </div>

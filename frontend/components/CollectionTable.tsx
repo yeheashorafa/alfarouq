@@ -215,7 +215,7 @@ export function PeriodPanel({
     editable = open || (admin && correct);
   const visible = rows.filter(
     (r) =>
-      (r.family_name + ' ' + r.reference_code).includes(search.trim()) &&
+      r.family_name.includes(search.trim()) &&
       (!filter ||
         (filter === 'debt'
           ? Number(r.previous_remaining) > 0
@@ -288,7 +288,7 @@ export function PeriodPanel({
               <input
                 type="search"
                 className="input"
-                placeholder="الاسم أو رقم الشقة"
+                placeholder="اسم العائلة"
                 value={search}
                 onChange={(e) => find(e.target.value)}
               />
@@ -486,7 +486,7 @@ function FamilyRow({
       <tr className="entry-main">
         <th scope="row" className="family-name">
           <button className="text-action family-toggle" aria-expanded={more} onClick={() => toggle(!more)}>
-            {r.family_name} {r.reference_code && <small>· {r.reference_code}</small>}
+            {r.family_name}
             <ChevronDown size={14} aria-hidden />
           </button>
           {past > 0 && <small className="exp">دين سابق {money(past)}</small>}
@@ -690,7 +690,7 @@ function UnpaidDialog({ row, busy, run, close, error }: Pick<Props,'busy'|'run'|
     <dialog className="pay-dialog family-dialog" ref={ref} aria-labelledby="unpaid-title"
       onCancel={e => {e.preventDefault(); if (!busy) close();}}>
       <h3 id="unpaid-title">تغيير الحالة إلى «لم يدفع»؟</h3>
-      <p>{row.family_name} {row.reference_code}</p>
+      <p>{row.family_name}</p>
       <p>سيتم إلغاء دفعات العائلة في هذا الكشف فقط، ومجموعها <strong>{money(Number(row.paid))}</strong>.</p>
       {attempted && error && <p className="alert err" role="alert">{error}</p>}
       <div className="actions">
@@ -742,7 +742,7 @@ function PayDialog({
     >
       <div className="head">
         <h3 id="pay-title">
-          تسجيل دفعة · {r.family_name} {r.reference_code}
+          تسجيل دفعة · {r.family_name}
         </h3>
         <button className="text-action" onClick={close} disabled={busy} aria-label="إغلاق">
           <X size={21} />
