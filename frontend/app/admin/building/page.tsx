@@ -81,9 +81,6 @@ export default function BuildingIndex() {
           <Totals
             items={[
               ['إجمالي التحصيل', total('collected')],
-
-
-
               ['مستحقات العائلات', total('outstanding')],
             ]}
           />

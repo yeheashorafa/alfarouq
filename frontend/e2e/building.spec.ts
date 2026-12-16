@@ -417,6 +417,13 @@ test('finance moves an entry between accounts without duplicating cash and expor
 test('review link, card and button disappear after the last classification', async ({ page }) => {
   await login(page, 'finance');
   const before = await (await page.request.get('/api/admin/summary')).json();
+  await page.getByRole('link',{name:'تصنيف البنود'}).click();
+  await expect(page.getByRole('heading',{name:'حركات غير مصنّفة'})).toBeVisible();
+  const legacy = page.getByRole('row').filter({hasText:'عملية تجريبية قديمة'});
+  await expect(legacy).toContainText('أخرى');
+  await expect(legacy.getByRole('button',{name:'مياه',exact:true})).toBeVisible();
+  await expect(legacy.getByRole('button',{name:'خدمات',exact:true})).toBeVisible();
+  await page.goto('/admin');
   await page.getByRole('link', { name: 'مراجعة الحركات (1)' }).click();
   await expect(page.getByRole('heading', { name: 'حركات أبو كريم بحاجة لمراجعة' })).toBeVisible();
   await page
@@ -431,6 +438,7 @@ test('review link, card and button disappear after the last classification', asy
   await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا خدمات' })).toBeVisible();
   await expect(page.locator('.payer').filter({ hasText: 'أبو كريم الشرفا مياه' })).toBeVisible();
   await expect(page.locator('.payer').filter({ hasText: 'بحاجة لمراجعة' })).toHaveCount(0);
+  await expect(page.locator('.legacy-total')).toHaveCount(0);
   await page
     .getByRole('combobox', { name: 'مسؤول الدفع', exact: true })
     .selectOption({ label: 'أبو كريم الشرفا خدمات' });
@@ -552,7 +560,9 @@ test('council reads each week and month, hides private text and keeps its chosen
     await expect(page.locator('.council-table tbody tr')).toHaveCount(1);
   }
   await nav.getByRole('link',{name:'أبو كريم'}).click();
-  await page.getByLabel('مسؤول الدفع',{exact:true}).selectOption({label:'أبو مصعب صبح'});
+  await expect(page.locator('.council-title')).toContainText('أبو كريم الشرفا');
+  await expect(page.locator('.movements')).toBeVisible();
+  await page.getByRole('combobox',{name:'مسؤول الدفع',exact:true}).selectOption({label:'أبو مصعب صبح'});
   await expect(page.locator('.movement-totals')).toContainText('120 ₪');
   await expect(page.locator('body')).not.toContainText(/استلام خاص|ملاحظة داخلية|سجل التحصيل الخاص/);
   await page.reload();
@@ -596,6 +606,25 @@ test('news photos publish, filter, edit and disappear after removal without a co
   await button(page,'إغلاق').click();
   await login(page,'admin');
   await page.goto('/admin/news');
+  // Check an actual image uploaded by a browser survives a MySQL backup round trip.
+  const backup = await (await page.request.get('/api/admin/backup')).json();
+  const {createTestDatabase}=require('../../backend/test/mysql-test-env.cjs');
+  const {restore}=require('../../backend/src/restore');
+  const mysql=require('../../backend/node_modules/mysql2/promise');
+  const copy=await createTestDatabase();
+  let connection;
+  try {
+    const env=copy.env;
+    connection=await mysql.createConnection({host:env.DB_HOST,port:Number(env.DB_PORT),user:env.DB_USER,
+      password:env.DB_PASSWORD,database:env.DB_NAME,allowPublicKeyRetrieval:true,timezone:'Z'});
+    await restore(connection,backup);
+    const [[row]]=await connection.query('SELECT jpeg FROM news_images WHERE id=?',[Number(url.split('/').pop())]);
+    const apiBytes=await (await page.request.get(url)).body();
+    expect(Buffer.from(row.jpeg,'base64').equals(apiBytes)).toBeTruthy();
+  } finally {
+    if(connection) await connection.end();
+    await copy.cleanup();
+  }
   await button(page,'حذف المنشور').click();
   await expect(page.getByText('تم حذف الخبر')).toBeVisible();
   await page.goto('/news');

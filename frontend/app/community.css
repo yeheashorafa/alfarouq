@@ -90,7 +90,7 @@
 @media(max-width:900px){
  .bottom{overflow-x:auto;justify-content:space-between}
  .bottom a,.bottom button{flex:1 0 53px;white-space:nowrap}
- .sidebar{overflow:auto}
+ .side{overflow:auto}
  .feed-tools label{flex:1 1 260px}
 }
 @media(max-width:700px){

@@ -142,10 +142,6 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
     balance += minor(row.income) - minor(row.expense);
     return { month: row.month, income: number(row.income), expense: number(row.expense), balance: money(balance) };
   });
-  const categories = (await q.all("SELECT category AS name,SUM(amount) AS value FROM transactions WHERE status='active' AND type='expense' GROUP BY category ORDER BY value DESC"))
-    .map(row => ({ ...row, value: number(row.value) }));
-  // Redact free text and custom payer names on the server before sharing.
-  const safeCategory = cashCategory;
   const entries = await q.all(
     `SELECT t.type,t.amount,t.date,t.category,b.department,p.name,p.account_code${publicOnly ? '' : ',t.note'}
      FROM transactions t JOIN payers p ON p.id=t.payer_id
@@ -161,24 +157,24 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
     v.income = money(v.income);
     v.expense = money(v.expense);
   }
+  const categories = [
+    {name:'مياه',value:buckets.water.expense},
+    {name:'خدمات',value:buckets.services.expense},
+    {name:'غير مصنّف',value:buckets.other.expense},
+  ].filter(row => row.value > 0).sort((a,b) => b.value-a.value);
   const movements = entries.map(t => ({
     date: t.date, type: t.type, amount: number(t.amount),
-    category: publicOnly ? safeCategory(t.category) : t.category,
+    category: cashCategory(t.category),
     payer: publicOnly ? sharedPayer(t.account_code, t.name) : t.name,
     source: ({services:'تسليم الخدمات',water_internal:'تسليم المياه الداخلية',water_external:'تسليم المياه الخارجية'})[t.department] || 'حركة يدوية',
     ...(!publicOnly && t.note ? {note: t.note} : {})
   }));
   if (publicOnly) {
-    const sums = new Map();
-    for (const {name,value} of categories) {
-      const key = safeCategory(name);
-      sums.set(key,(sums.get(key)||0)+minor(value));
-    }
     const updated = await q.get("SELECT MAX(created_at) AS at FROM audit_log WHERE action IN ('add','edit','cancel','settings','building_transfer_decision')");
     return {
       building: await getS('building', q), updatedAt: updated.at, opening: money(opening), buckets,
       income: money(income), expense: money(expense), balance: money(opening+income-expense), count, monthly,
-      categories: [...sums].map(([name,value])=>({name,value:money(value)})),
+      categories,
       movements, officer:'', payers:[], recent:[], audit:[]
     };
   }
@@ -245,9 +241,9 @@ route(admin, 'get', '/transactions.xlsx', async (req,res)=>{
   if(!['finance','admin'].includes(req.user.role))return bad(res,'للمدير والمسؤول المالي فقط',403);
   const list=await db.all(transactionDetails+' ORDER BY t.date DESC,t.id DESC');
   require('./xlsx').download(res,'transactions','الحركات المالية',[
-    ['رقم الحركة','التاريخ','النوع','المبلغ','البند','مسؤول الدفع','الملاحظات','الحالة','سبب الإلغاء','المدخل','رقم التسليم'],
+    ['رقم الحركة','التاريخ','النوع','المبلغ','البند','مسؤول الدفع','الملاحظات','الحالة','سبب الإلغاء','المدخل','رقم التسليم','البند الأصلي'],
     ...list.map(t=>[t.id,t.date,t.type==='income'?'مدخول':'مصروف',Number(t.amount),t.category,t.payer_name,t.note,
-      t.status==='active'?'فعّالة':'ملغاة',t.cancel_reason,t.created_by_name,t.transfer_id])
+      t.status==='active'?'فعّالة':'ملغاة',t.cancel_reason,t.created_by_name,t.transfer_id,t.original_category ?? t.category])
   ]);
 });
 route(admin, 'post', '/transactions', async (req, res) => {

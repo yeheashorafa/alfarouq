@@ -199,3 +199,44 @@ test(
     }
   }
 );
+
+test('version 6 upgrade repairs inverted water assignments once without moving balances or names', async () => {
+  const isolated = await createTestDatabase();
+  let sql;
+  try {
+    const env = {...process.env,...isolated.env};
+    const schema = require('../src/schema');
+    sql = await require('mysql2/promise').createConnection({
+      host:env.DB_HOST,port:Number(env.DB_PORT),user:env.DB_USER,password:env.DB_PASSWORD,
+      database:env.DB_NAME,allowPublicKeyRetrieval:true,
+    });
+    await schema.core(sql);
+    await schema.building(sql);
+    await schema.settlements(sql);
+    await schema.collections(sql);
+    await sql.query('INSERT INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5),(6)');
+    await sql.query(`INSERT INTO payers(id,name,duty,account_code) VALUES
+      (10,'أبو آدم الحلاق','مياه داخلي',NULL),(11,'أبو العز شحادة','مياه خارجي',NULL),
+      (12,'أبو مصعب صبح','خدمات',NULL),(13,'أبو كريم الشرفا مياه','مياه','karim_water'),
+      (14,'أبو كريم الشرفا خدمات','خدمات','karim_services'),(15,'أبو كريم مراجعة','مراجعة','karim_review')`);
+    await sql.query("INSERT INTO building_departments(code,payer_id) VALUES ('water_internal',10),('water_external',11),('services',12)");
+    await sql.query(`INSERT INTO users(id,username,name,password_hash,role) VALUES
+      (1,'admin','مدير','unused','admin'),(2,'a','أبو آدم الحلاق','unused','water_internal'),
+      (3,'z','أبو العز شحادة','unused','water_external'),(4,'other','حساب إضافي','unused','water_internal')`);
+    await sql.query("INSERT INTO transactions(type,amount,date,payer_id,category,note) VALUES ('income',951.25,'2026-01-05',10,'كهرباء','تفصيل قديم')");
+    await sql.query("INSERT INTO building_families(name,location,reference_code) VALUES('اسم قديم','internal','X01')");
+    await sql.query("INSERT INTO building_subscriptions(family_id,department,initial_reading,opening_due) VALUES (1,'water_internal',24.125,3.75)");
+    await Promise.all([1,2].map(()=>run(process.execPath,['scripts/migrate.js'],{env})));
+    const read = async query => (await sql.query(query))[0];
+    assert.deepEqual((await read('SELECT payer_id FROM building_departments ORDER BY code')).map(r=>r.payer_id),[12,10,11]);
+    assert.deepEqual((await read('SELECT role,session_version FROM users ORDER BY id')).map(u=>[u.role,u.session_version]),
+      [['admin',0],['water_external',1],['water_internal',1],['water_internal',0]]);
+    assert.deepEqual(await read('SELECT amount,payer_id,category,note,original_category FROM transactions t JOIN transaction_origins o ON o.transaction_id=t.id'),
+      [{amount:'951.25',payer_id:10,category:'كهرباء',note:'تفصيل قديم',original_category:'كهرباء'}]);
+    assert.deepEqual(await read('SELECT department,reference_code,initial_reading,opening_due FROM building_families f JOIN building_subscriptions s ON s.family_id=f.id'),
+      [{department:'water_internal',reference_code:'X01',initial_reading:'24.125',opening_due:'3.75'}]);
+  } finally {
+    if (sql) await sql.end();
+    await isolated.cleanup();
+  }
+});
