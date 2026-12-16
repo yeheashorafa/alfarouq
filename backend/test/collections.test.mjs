@@ -157,12 +157,11 @@ test('one service price, explicit current-only, reversal, conflicts and carry at
   const url = root + service;
   const a = await request(service, url + '/families', { name: 'الأسرة الأولى', opening_due: 25 }, 201);
   await request(service, url + '/families', { name: 'متوقف', active: false, opening_due: 10 }, 201);
-  const p = await request(
-    service,
-    url + '/periods',
-    { starts: '2026-03-01', ends: '2026-03-31', rate: 45 },
-    201
-  );
+  await request(service,url+'/periods',{starts:'2024-02-01',ends:'2024-02-28',past:true},400);
+  await request(service,url+'/periods',{starts:'2024-02-02',past:true},400);
+  await request(service,url+'/periods',{starts:'2099-01-01',past:true},400);
+  const p = await request(service,url+'/periods',{starts:'2026-03-01',past:true,rate:45},201);
+  assert.equal((await period(service,p.id)).period.ends,'2026-03-31');
   const rate = root + 'period/' + p.id + '/rate';
   await patch(water, rate, { rate: 50, expected_rate: 45 }, 403);
   await patch(service, rate, { rate: 50, expected_rate: 45 });
@@ -210,12 +209,13 @@ test('water meter repricing, scoped exports, exact filter dates and all-departme
   for (const d of ['water_internal', 'water_external']) {
     const url = root + d;
     await request(admin, url + '/families', { name: 'عداد ' + d, initial_reading: 125.625 }, 201);
-    const p = await request(
-      admin,
-      url + '/periods',
-      { starts: '2026-01-01', ends: '2026-01-08', unit: 'kg', rate: 3 },
-      201
-    );
+    const week = {starts:'2026-01-01',past:true,unit:'kg',rate:3};
+    await request(admin,url+'/periods',{...week,ends:'2026-01-07'},400);
+    await request(admin,url+'/periods',{...week,ends:'2026-01-09'},400);
+    await request(admin,url+'/periods',{...week,starts:'2099-01-01'},400);
+    const p = await request(admin,url+'/periods',week,201);
+    assert.equal((await period(admin,p.id)).period.ends,'2026-01-08');
+    await request(admin,url+'/periods',week,409);
     ids[d] = p.id;
     const [c] = (await period(admin, p.id)).rows;
     const charge = root + 'period/' + p.id + '/charge/' + c.id;
@@ -548,4 +548,67 @@ test('net cards use active classified cash only, including negative values and c
   assert.equal((await summary()).buckets.water.net,0);
   await request(finance,'/admin/transactions/'+id+'/cancel',{reason:'انتهاء الاختبار'});
   assert.deepEqual((await summary()).buckets,before.buckets);
+});
+
+test('only an admin can remove a disabled account after confirming its identity', async () => {
+  const users = '/admin/users';
+  const username = 'disabled_demo';
+  const create = () => request(admin,users,{username,password,name:'حساب مؤقت',role:'editor'},201);
+  const list = async () => (await request(admin,users)).users;
+  await create();
+  const {user} = await request(username,'/auth/login',{username,password});
+  const path = users+'/'+user.id;
+  const data = {confirm:true,username};
+  const remove = (role,status) => request(role,path,data,status,'DELETE');
+  await request(admin,users+'/'+(await list()).find(u=>u.username===admin).id,
+    {confirm:true,username:admin},400,'DELETE');
+  await remove(admin,409);
+  await patch(admin,path,{active:false});
+  await request(username,'/auth/me',undefined,401);
+  await remove('editor',403);
+  await remove(finance,403);
+  await request(admin,path,{username},400,'DELETE');
+  await request(admin,path,{...data,username:'another'},409,'DELETE');
+  await patch(admin,path,{active:true});
+  await remove(admin,409);
+  await patch(admin,path,{active:false});
+  await remove(admin,200);
+  await remove(admin,404);
+  await patch(admin,path,{active:true},404);
+  await patch(admin,path,{password},404);
+  assert.ok(!(await list()).some(u=>u.id===user.id));
+  await request(null,'/auth/login',{username,password},401);
+  await create();
+  assert.notEqual((await list()).find(u=>u.username===username).id,user.id);
+  await request(username,'/auth/me',undefined,401);
+  const after = await request(admin,'/admin/summary');
+  assert.ok(after.audit.some(a=>a.details.includes('حُذف حساب المستخدم')));
+  assert.equal(await db.get('SELECT id FROM users WHERE id=?',[user.id]),undefined);
+});
+
+test('authors and named recipients retain their identity even when someone else recorded the transaction',async()=>{
+  const users = '/admin/users';
+  const author = 'former_editor';
+  await request(admin,users,{username:author,password,name:'كاتب سابق',role:'editor'},201);
+  await request(author,'/auth/login',{username:author,password});
+  const {id} = await request(author,'/admin/transactions',{
+    type:'income',category:'خدمات',amount:1.25,date:'2025-10-04',
+    payer_id:code.karim_services.id,request_id:randomUUID()
+  },201);
+  await request(admin,users,{username:'recipient',password,name:'ابو كريم الشرفا',role:'finance'},201);
+  await request(admin,users,{username:'recipient2',password,name:'أبو آدم الحلاق',role:'water_external'},201);
+  const before = await request(admin,'/admin/summary');
+  for (const username of [author,'recipient','recipient2',water]) {
+    const user = async () => (await request(admin,users)).users.find(u=>u.username===username);
+    const path = users+'/'+(await user()).id;
+    await patch(admin,path,{active:false});
+    assert.equal((await user()).can_delete,false);
+    await request(admin,path,{username,confirm:true},409,'DELETE');
+    assert.equal((await user()).active,0);
+    await patch(admin,path,{active:true});
+  }
+  const after = await request(admin,'/admin/summary');
+  assert.deepEqual(after.buckets,before.buckets);
+  assert.ok(after.audit.some(a=>a.action==='add' && a.author==='كاتب سابق'));
+  assert.equal((await request(admin,'/admin/transactions')).list.find(t=>t.id===id).created_by_name,'كاتب سابق');
 });

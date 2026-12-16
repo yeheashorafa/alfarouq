@@ -20,7 +20,7 @@ test('financial amount bounds and precision', () => {
   for (const v of [0, -1, Infinity, NaN, true, null, [], 1.234, '1e3', 1.000000001, 1e8]) assert.ok(!validAmount(v));
 });
 
-const { waterAmount, validReading, validPeriod, balances, allowed, uuid } = require('../src/accounting');
+const { waterAmount, validReading, validPeriod, periodEnd, balances, allowed, uuid } = require('../src/accounting');
 const { workbook, readSheet } = require('../src/xlsx');
 const Zip = require('adm-zip');
 test('exact milli-unit pricing, half cents and decimal bounds', () => {
@@ -92,4 +92,18 @@ test('Excel accepts shared strings and blanks from desktop editors', () => {
   assert.equal(r.line, 3);
   assert.equal(r.values[0], 'اسم العائلة');
   assert.equal(r.values[2], '12.5');
+});
+
+test('one manual start yields exactly one water week or calendar month', () => {
+  for (const d of ['water_internal','water_external']) {
+    assert.equal(periodEnd(d,'2024-02-22'),'2024-02-29');
+    assert.equal(periodEnd(d,'2024-02-29'),'2024-03-07');
+    assert.equal(periodEnd(d,'2025-12-27'),'2026-01-03');
+    assert.equal(periodEnd(d,'2025-02-29'),null);
+    assert.equal(periodEnd(d,'9999-12-31'),null);
+  }
+  assert.equal(periodEnd('services','2024-02-01'),'2024-02-29');
+  assert.equal(periodEnd('services','2025-02-01'),'2025-02-28');
+  assert.equal(periodEnd('services','2025-12-01'),'2025-12-31');
+  assert.equal(periodEnd('services','2024-02-02'),null);
 });

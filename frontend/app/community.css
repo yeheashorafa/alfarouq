@@ -128,3 +128,13 @@
 [data-theme=dark] :is(.part-paid,.sheet-pending,.status.partial){background:#483421;color:var(--warning)}
 [data-theme=dark] .recharts-text{fill:var(--muted)}
 [data-theme=dark] .recharts-area-curve{stroke:var(--sky)}
+
+.period-mode,.period-range{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 12px;font-size:14px;color:var(--muted)}
+.period-mode{justify-content:space-between;gap:8px;border-block-end:1px solid var(--line)}
+.period-mode .btn[aria-pressed=true]{border-color:var(--gold)}
+.period-range{margin:0;border-block-start:1px solid var(--line)}
+.period-range bdi{color:var(--text);font-weight:700}
+@media(max-width:550px){
+  .period-mode,.period-range{padding:8px 9px;font-size:13px}
+  .period-mode .btn{min-height:40px}
+}

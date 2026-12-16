@@ -13,6 +13,7 @@ const {
   validReading,
   waterAmount,
   validPeriod,
+  periodEnd,
 } = require('./accounting');
 const { ledger, families, cash, statement, touchesHandover } = require('./ledger');
 const { subscribe, populate, directory, trim, location } = require('./subscriptions');
@@ -345,22 +346,28 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       rate = b.rate ?? (d === 'services' ? 50 : null);
     const unit = d === 'services' ? 'month' : (b.unit ?? 'm3');
     if (d !== 'services' && !['kg', 'm3'].includes(unit)) fail(400, 'اختر الكيلو أو الكوب');
-    if (!validPeriod(d, b.starts, b.ends, rate))
+    if (b.past !== undefined && typeof b.past !== 'boolean') fail(400, 'خيار الفترة غير صحيح');
+    const ends = periodEnd(d, b.starts);
+    if (!validPeriod(d, b.starts, ends, rate) || (b.ends !== undefined && b.ends !== ends))
       fail(400, d === 'services' ? 'حدد شهرًا كاملًا وسعرًا صحيحًا' : 'حدد سبعة أيام وسعرًا صحيحًا');
+    if (b.past) {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Gaza' });
+      if (d === 'services' ? ends >= today : ends > today)
+        fail(400, d === 'services' ? 'اختر شهرًا انتهى بالفعل' : 'اختر أسبوعًا انتهى بالفعل');
+    }
     const id = await db.write(async (q) => {
       await lock(q, d, req.user);
       const last = await q.get(
         'SELECT * FROM building_periods WHERE department=? ORDER BY starts DESC LIMIT 1',
         [d]
       );
-      if (
-        last &&
-        (last.status !== 'closed' || b.starts < last.ends || (d === 'services' && b.starts === last.ends))
-      )
-        fail(409, 'أغلق الفترة السابقة وحدد فترة لاحقة');
+      if (last?.status === 'open')
+        fail(409, d === 'services' ? 'أغلق الشهر المفتوح أولًا' : 'أغلق الأسبوع المفتوح أولًا');
+      if (last && (b.starts < last.ends || (d === 'services' && b.starts === last.ends)))
+        fail(409, 'هذه الفترة تتداخل مع كشف سابق أو تسبقه. اختر فترة بعد آخر كشف.');
       const p = await q.run(
         'INSERT INTO building_periods(department,starts,ends,rate,unit) VALUES(?,?,?,?,?)',
-        [d, b.starts, b.ends, rate, unit]
+        [d, b.starts, ends, rate, unit]
       );
       await populate(q, { id: p.insertId, department: d, starts: b.starts, rate });
       await log(

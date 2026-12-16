@@ -19,7 +19,7 @@ import {
 import BuildingFamilies, { AddFamily, FamilyDialog, type FamilyAction } from './BuildingFamilies';
 import { ReportExports } from './ReportExports';
 import { PeriodPanel, PriceFields, SheetHeader, SheetStats } from './CollectionTable';
-import { ArrowRight, Plus, RotateCw, Droplets, Building2, ChevronDown } from 'lucide-react';
+import { CalendarDays, ArrowRight, Plus, RotateCw, Droplets, Building2, ChevronDown } from 'lucide-react';
 
 type Bundle = {
   families: Family[];
@@ -335,20 +335,40 @@ function NewPeriod({
   submit: (body: object) => Promise<boolean>;
 }) {
   const date = last ? (services ? shiftDate(last.ends, 1) : last.ends) : today();
-  const [start, setStart] = useState(services ? date.slice(0, 7) + '-01' : date);
+  const initial = services ? date.slice(0, 7) + '-01' : date;
+  const [past, setPast] = useState(false);
+  const [start, setStart] = useState(initial);
+  const maxPast = services ? shiftDate(today().slice(0, 7) + '-01', -1) : shiftDate(today(), -7);
+  const min = last ? initial : '1000-01-01';
+  const formatInput = (date: string) => services ? date.slice(0, 7) : date;
   const [rate, setRate] = useState(last?.rate ?? (services ? '50' : ''));
   const [unit, setUnit] = useState<Period['unit']>(last?.unit ?? (services ? 'month' : 'm3'));
-  const end = start ? endDate(start, services) : '';
+  const valid = /^[1-9]\d{3}-\d\d-\d\d$/.test(start) && start >= min && (!past || start <= maxPast);
+  const end = valid ? endDate(start, services) : '';
   const included = families.filter((f) => f.active || Number(f.remaining) > 0);
   return (
     <>
       {!last && <SheetStats count={included.length} />}
       <section className="card collection-register">
+        {min <= maxPast && (
+          <div className="period-mode">
+            <button className="btn sm ghost" type="button" disabled={busy} aria-pressed={past}
+              onClick={() => {
+                setStart(past || last ? initial : '');
+                setPast(!past);
+              }}>
+              <CalendarDays size={16} aria-hidden />
+              {past ? 'إلغاء اختيار الفترة القديمة' : services ? 'إضافة شهر قديم' : 'إضافة أسبوع قديم'}
+            </button>
+            <span>{last ? 'تنتقل الديون' + (services ? '' : ' وآخر قراءة') + ' من الكشف السابق.' :
+              'إذا عندك كشوف قديمة، ابدأ بالأقدم ثم انتقل للتالي.'}</span>
+          </div>
+        )}
         <form
           className="sheet-bar"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!busy && start) void submit({ starts: start, ends: end, rate: Number(rate), unit });
+            if (!busy && valid) void submit({ starts: start, ends: end, rate: Number(rate), unit, past });
           }}
         >
           <label className="sheet-date">
@@ -357,18 +377,25 @@ function NewPeriod({
               className="input"
               lang="en-GB"
               type={services ? 'month' : 'date'}
-              value={services ? start.slice(0, 7) : start}
+              min={formatInput(min)}
+              max={past ? formatInput(maxPast) : undefined}
+              value={formatInput(start)}
               required
               disabled={busy}
               onChange={(e) => setStart(e.target.value + (services && e.target.value ? '-01' : ''))}
             />
           </label>
           <PriceFields disabled={busy} {...{ unit, setUnit, rate, setRate }} />
-          <button className="btn gold sm" disabled={busy || !start}>
+          <button className="btn gold sm" disabled={busy || !valid}>
             {services ? 'ابدأ الشهر' : 'ابدأ الأسبوع'}
           </button>
           {!last && add}
         </form>
+        <p className="period-range" aria-live="polite">
+          {end ? <>{services ? 'شهر كامل' : 'أسبوع واحد'} من <bdi>{fmtDate(start)}</bdi> إلى <bdi>{fmtDate(end)}</bdi></>
+            : start && start < min ? <>أول تاريخ متاح هو <bdi>{fmtDate(min)}</bdi></>
+            : services ? 'اختر شهرًا كاملًا انتهى بالفعل.' : 'اختر بداية أسبوع انتهى بالفعل. نحسب النهاية تلقائيًا بعد ٧ أيام.'}
+        </p>
         {!last && (
           <>
             <table

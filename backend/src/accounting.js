@@ -24,12 +24,20 @@ function waterAmount(previous, current, rate) {
   if (amount > 99999999999999n) throw new RangeError('DECIMAL(14,2) overflow');
   return decimal(Number(amount));
 }
+// Readings are measured seven days apart. A service bill covers a calendar month.
+function periodEnd(d, starts) {
+  if (!departments.includes(d) || !validDate(starts)) return null;
+  const end = new Date(starts);
+  if (d === 'services') {
+    if (!starts.endsWith('-01')) return null;
+    end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  } else {
+    end.setUTCDate(end.getUTCDate() + 7);
+  }
+  return end.getUTCFullYear() <= 9999 ? end.toISOString().slice(0, 10) : null;
+}
 function validPeriod(d, starts, ends, rate) {
-  if (!departments.includes(d) || !validDate(starts) || !validDate(ends) || !validAmount(rate)) return false;
-  if (d !== 'services') return Date.parse(ends) - Date.parse(starts) === 7 * 86400000;
-  const last = new Date(starts);
-  last.setUTCMonth(last.getUTCMonth() + 1, 0);
-  return starts.endsWith('-01') && ends === last.toISOString().slice(0, 10);
+  return validDate(ends) && validAmount(rate) && periodEnd(d, starts) === ends;
 }
 
 // Walk each subscription exactly once. Opening debt is a seed, never a recurring charge.
@@ -77,6 +85,7 @@ module.exports = {
   validReading,
   signedAmount,
   waterAmount,
+  periodEnd,
   validPeriod,
   balances,
 };
