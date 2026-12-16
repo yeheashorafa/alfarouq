@@ -42,7 +42,6 @@ function collection(p, payer, rows) {
     ].join('   •   '),
     headers: [
       'اسم العائلة',
-      'المرجع',
       ...(water ? ['السابقة', 'الحالية', 'الاستهلاك'] : []),
       'السعر',
       'المبلغ',
@@ -57,7 +56,6 @@ function collection(p, payer, rows) {
     ],
     rows: rows.map((r) => [
       r.family_name,
-      r.reference_code,
       ...(water ? [r.previous_reading, r.current_reading, r.consumption].map(reading) : []),
       Number(p.rate),
       missing(r) ? null : Number(r.amount),

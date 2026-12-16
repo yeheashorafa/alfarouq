@@ -77,7 +77,7 @@ function registerFamilyRemoval({ route, db, check, checkId, fail, lockFamily, lo
         labels[s.department] + '، عدد الكشوف ' + s.count + '، المدفوع ' + s.paid + '، المتبقي ' + s.remaining
       );
       await log(req.user.id, 'building_family',
-        'حذف اشتراك العائلة #' + id + ' ' + family.name + ' ' + family.reference_code + ' — ' + details.join(' | '), q);
+        'حذف اشتراك العائلة #' + id + ' ' + family.name + ' — ' + details.join(' | '), q, preview.sections.map(s => s.department));
     });
     res.json({ ok: true });
   });

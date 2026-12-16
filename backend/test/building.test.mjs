@@ -280,8 +280,8 @@ test('manual external families, no upload routes, and scoped Excel reports', asy
   assert.equal(result.remaining,'10.50');
   assert.equal(result.note,'ملاحظة عداد');
   const report = readSheet(await ok(finance, sheet + 'period?period=' + p.id));
-  assert.equal(report[1].values[3], '0002');
-  assert.equal(report[1].values[7], '3.125');
+  assert.ok(!report[1].values.includes('0002'));
+  assert.equal(report[1].values[6], '3.125');
   await reject(403, inside, '/water_internal/excel/period?period=' + p.id);
   for (const kind of ['families', 'balances', 'transfers'])
     assert.ok(readSheet(await ok(outside, sheet + kind)).length > 0);
@@ -316,47 +316,34 @@ test('two simultaneous payments cannot overpay, reversal preserves history and d
   assert.equal((await period(outside, future.id)).rows.length, 0);
 });
 
-test('cash reserved once, rejected funds released, concurrent acceptance credits one immutable income per section', async () => {
-  const baseline = (await ok(finance, '/api/admin/summary')).balance;
-  assert.equal(baseline, 934.75);
-  const expected = { services: 120.25, water_internal: 14.5, water_external: 10.5 };
-  for (const d of [services, inside, outside]) {
-    const url = '/' + d + '/transfers';
-    const amount = expected[d],
-      body = { amount, request_id: randomUUID() };
-    assert.equal((await ok(d, url)).available, amount);
-    const concurrent = await Promise.all([1, 2].map(() => request(d, url, { amount, request_id: randomUUID() })));
-    assert.deepEqual(concurrent.map((r) => r.status).sort(), [201, 400]);
-    const pending = (await ok(d, url)).transfers[0];
-    const path = '/transfer/' + pending.id + '/decision';
-    await reject(403, d, path, { status: 'accepted', date: '2026-12-01' });
-    await ok(finance, path, { status: 'rejected', date: '2026-12-01', note: 'مراجعة' });
-    assert.equal((await ok(d, url)).available, amount);
-    await ok(d, url, body);
-    await ok(d, url, body);
-    const reserved = await ok(d, url);
-    assert.equal(reserved.available, 0);
-    assert.equal(reserved.pending, amount);
-    assert.equal(reserved.transfers.length, 2);
-    const decide = '/transfer/' + reserved.transfers[0].id + '/decision';
-    const decision = { status: 'accepted', date: '2026-12-02', note: 'تم العد' };
-    const [a, b] = await Promise.all([ok(finance, decide, decision), ok(admin, decide, decision)]);
-    assert.equal(a.transaction_id, b.transaction_id);
-    const transaction = await db.get('SELECT * FROM transactions WHERE id=?', [a.transaction_id]);
-    assert.equal(Number(transaction.amount), amount);
-    assert.equal(transaction.type, 'income');
-    await reject(409, finance, decide, { status: 'rejected', date: '2026-12-02' });
-    await reject(409, admin, '/api/admin/transactions/' + a.transaction_id + '/cancel', {
-      reason: 'إلغاء غير مسموح',
-    });
-    await reject(
-      409,
-      editor,
-      '/api/admin/transactions/' + a.transaction_id,
-      { ...transaction, amount: 1 },
-      'PATCH'
-    );
-    assert.equal((await ok(d, url)).accepted, amount);
+test('collections stay off the cash balance and old accepted receipts remain immutable', async () => {
+  const before = await ok(finance, '/api/admin/summary');
+  assert.equal(before.balance,934.75);
+  assert.equal(before.count,1);
+  const expected = { services:120.25, water_internal:14.5, water_external:10.5 };
+  for (const d of [services,inside,outside]) {
+    const url = '/' + d + '/transfers', amount = expected[d];
+    assert.equal((await ok(d,url)).collected, amount);
+    await reject(410,d,url,{amount,request_id:randomUUID()});
+    await reject(410,admin,url,{amount,request_id:randomUUID()});
+    await reject(410,finance,'/transfer/1/decision',{status:'accepted',date:'2026-12-02'});
+    await reject(403,d,'/transfer/1/decision',{status:'accepted',date:'2026-12-02'});
+    assert.equal((await ok(finance,'/api/admin/summary')).count,1);
+    assert.equal((await ok(d,url)).transfers.length,0);
+  }
+  // Simulate pre-upgrade receipts directly in the isolated fixture.
+  for (const d of [services,inside,outside]) {
+    const {payer_id} = await db.get('SELECT payer_id FROM building_departments WHERE code=?',[d]);
+    const {id} = await db.get("SELECT id FROM users WHERE role='finance' LIMIT 1");
+    const amount=expected[d];
+    const tx = await db.run("INSERT INTO transactions(type,amount,date,payer_id,category,created_by) VALUES('income',?,'2026-12-02',?,?,?)",
+      [amount,payer_id,d===services?'خدمات':'مياه',id]);
+    await db.run("INSERT INTO building_transfers(department,amount,status,request_id,transaction_id,created_by,accepted_by) VALUES(?,?,'accepted',?,?,?,?)",
+      [d,amount,randomUUID(),tx.insertId,id,id]);
+    const transaction = await db.get('SELECT * FROM transactions WHERE id=?',[tx.insertId]);
+    await reject(409,finance,'/api/admin/transactions/'+transaction.id+'/cancel',{reason:'إلغاء غير مسموح'});
+    await reject(409,editor,'/api/admin/transactions/'+transaction.id,{...transaction,amount:1},'PATCH');
+    assert.equal((await ok(d,'/'+d+'/transfers')).accepted,amount);
   }
   const sections = (await ok(finance, '/finance')).sections;
   assert.equal(sections.length, 3);
@@ -388,7 +375,7 @@ test('public summaries contain allowlisted financial entries only and old share 
   assert.equal(data.movements.length, data.count);
   for (const row of data.movements)
     assert.deepEqual(Object.keys(row).sort(),['amount','category','date','payer','source','type']);
-  assert.ok(data.movements.some(t => t.category === 'أخرى' && t.amount === 950));
+  assert.ok(data.movements.some(t => t.category === 'غير مصنّف' && t.amount === 950));
   assert.doesNotMatch(JSON.stringify(data.movements),/تحصيل|اسم محمي|تسليم .*#|بحاجة لمراجعة/);
   assert.deepEqual(data.audit, []);
   assert.doesNotMatch(

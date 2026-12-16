@@ -95,17 +95,22 @@ test(
       const body = { request_id: randomUUID(), amount: 60.5 };
       const path = 'building/period/' + p.id + '/charge/' + c.id + '/payment';
       await req(path, body);
-      await req('building/services/transfers', { amount: 45.5, request_id: randomUUID() });
-      const [transfer] = (await req('building/services/transfers')).transfers;
-      await req('building/transfer/' + transfer.id + '/decision', { date: '2026-12-10', status: 'accepted' });
-      const verify = async () => {
+      assert.equal((await req('admin/summary')).balance,0);
+      const payer = (await req('admin/payers')).payers.find(p => p.name === 'أبو مصعب صبح');
+      const manual = {type:'income',category:'خدمات',amount:45.5,date:'2026-12-10',payer_id:payer.id,
+        note:'استلام منفصل من المسؤول',request_id:randomUUID()};
+      await req('admin/transactions',manual);
+      const post = await req('admin/news',{title:'اختبار الحفظ',body:'خبر بعد الاستعادة',kind:'news',request_id:randomUUID()});
+      const verify = async (checkNews=true) => {
         await req(path, body); // client retry after a service restart
         const s = await req('building/services/families/' + f.id + '/statement');
         assert.equal(s.remaining, '10.10');
         assert.equal(s.payments.length, 1);
         const funds = await req('building/services/transfers');
-        assert.equal(funds.available, 15);
-        assert.equal(funds.accepted, 45.5);
+        assert.equal(funds.collected,60.5);
+        assert.equal(funds.accepted,0);
+        await req('admin/transactions',manual);
+        if (checkNews) assert.equal((await req('news')).items[0].id,post.id);
         const summary = await req('admin/summary');
         assert.equal(summary.count, 1);
         assert.equal(summary.balance, 45.5);
@@ -141,9 +146,9 @@ test(
       const prior = await createTestDatabase();
       const legacy = join(dir, 'before-v5.json');
       try {
-        const { settlementTables } = require('../src/schema');
+        const { settlementTables,councilTables } = require('../src/schema');
         const data = Object.fromEntries(
-          Object.entries(snapshot.data).filter(([key]) => !settlementTables.includes(key))
+          Object.entries(snapshot.data).filter(([key]) => ![...settlementTables,...councilTables].includes(key))
         );
         data.schema_migrations = data.schema_migrations.filter((r) => r.version <= 4);
         for (const row of data.payers) delete row.account_code;
@@ -162,13 +167,13 @@ test(
         stop = await boot(legacyEnv);
         cookie = null;
         await login();
-        await verify();
+        await verify(false);
         const upgraded = await req('admin/backup');
-        assert.equal(Object.keys(upgraded.data).length, 18);
+        assert.equal(Object.keys(upgraded.data).length, 22);
         assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments.map(r => ({...r, allocation:'oldest'})));
         assert.deepEqual(upgraded.data.transactions, snapshot.data.transactions);
         console.log(
-          'Verified legacy 14-table JSON upgrade to 18 tables without overwriting the income or payment'
+          'Verified legacy 14-table JSON upgrade to 22 tables without overwriting the income or payment'
         );
       } finally {
         if (stop) {
@@ -179,7 +184,7 @@ test(
         await unlink(legacy).catch(() => {});
       }
       console.log(
-        'Cold restart + CLI JSON + separate DB restart: paid 60.50, open 10.10, handed over 45.50, available 15.00'
+        'Cold restart + CLI JSON + separate DB restart: paid 60.50, open 10.10, independent manual receipt 45.50'
       );
     } finally {
       if (stop) await stop();

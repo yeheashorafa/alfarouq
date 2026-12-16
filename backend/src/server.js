@@ -26,7 +26,9 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: '50kb' }));
+const json = express.json({ limit: '50kb' });
+// Media payloads are parsed only after authenticating the news editor.
+app.use((req,res,next) => /^\/api\/admin\/news(?:\/\d+)?\/?$/.test(req.path) ? next() : json(req,res,next));
 app.use(cookieParser());
 
 // Managed hosting can import the Express application instead of executing
@@ -51,7 +53,10 @@ const pub = u => ({ id: u.id, username: u.username, name: u.name, role: u.role }
 const getS = async (key, q = db) => (await q.get('SELECT value FROM settings WHERE `key`=?', [key]))?.value;
 
 const setS = (key, value, q = db) => q.run('INSERT INTO settings(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=?', [key, String(value), String(value)]);
-const log = (uid, action, details, q = db) => q.run('INSERT INTO audit_log(user_id,action,details) VALUES(?,?,?)', [uid, action, details]);
+const { log, logs } = require('./council');
+const validCategory = category => ['مياه','خدمات'].includes(category);
+const categoryFor = code => ({karim_services:'خدمات',karim_water:'مياه'})[code];
+const cashCategory = name => validCategory(name) ? name : 'غير مصنّف';
 const secureCookie = () => process.env.COOKIE_SECURE === 'true';
 function issueCookie(res, user) {
   const token = jwt.sign({ uid: user.id, sv: user.session_version }, SECRET, {
@@ -140,14 +145,22 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
   const categories = (await q.all("SELECT category AS name,SUM(amount) AS value FROM transactions WHERE status='active' AND type='expense' GROUP BY category ORDER BY value DESC"))
     .map(row => ({ ...row, value: number(row.value) }));
   // Redact free text and custom payer names on the server before sharing.
-  const safeNames = new Set(['تعبئة مياه','خدمات','صيانة','كهرباء','نظافة','حارس العمارة','أخرى']);
-  const safeCategory = name => name === 'كهرباء الدرج' ? 'كهرباء' : safeNames.has(name) ? name : 'أخرى';
+  const safeCategory = cashCategory;
   const entries = await q.all(
     `SELECT t.type,t.amount,t.date,t.category,b.department,p.name,p.account_code${publicOnly ? '' : ',t.note'}
      FROM transactions t JOIN payers p ON p.id=t.payer_id
      LEFT JOIN building_transfers b ON b.transaction_id=t.id
      WHERE t.status='active' ORDER BY t.date DESC,t.id DESC`
   );
+  const buckets = { water:{income:0,expense:0}, services:{income:0,expense:0}, other:{income:0,expense:0} };
+  for (const t of entries) {
+    const key = t.category === 'مياه' ? 'water' : t.category === 'خدمات' ? 'services' : 'other';
+    buckets[key][t.type] += minor(t.amount);
+  }
+  for (const v of Object.values(buckets)) {
+    v.income = money(v.income);
+    v.expense = money(v.expense);
+  }
   const movements = entries.map(t => ({
     date: t.date, type: t.type, amount: number(t.amount),
     category: publicOnly ? safeCategory(t.category) : t.category,
@@ -163,7 +176,7 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
     }
     const updated = await q.get("SELECT MAX(created_at) AS at FROM audit_log WHERE action IN ('add','edit','cancel','settings','building_transfer_decision')");
     return {
-      building: await getS('building', q), updatedAt: updated.at, opening: money(opening),
+      building: await getS('building', q), updatedAt: updated.at, opening: money(opening), buckets,
       income: money(income), expense: money(expense), balance: money(opening+income-expense), count, monthly,
       categories: [...sums].map(([name,value])=>({name,value:money(value)})),
       movements, officer:'', payers:[], recent:[], audit:[]
@@ -176,7 +189,7 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
   return {
     building: await getS('building', q), officer: await getS('officer', q), updatedAt: audit[0]?.at || null,
     opening: money(opening), income: money(income), expense: money(expense), balance: money(opening + income - expense), count,
-    monthly, categories, payers, movements, recent, audit
+    monthly, categories, payers, movements, recent, audit, buckets, auditGroups: restrictAudit ? undefined : await logs(q)
   };
 }
 route(app, 'get', '/api/public/:token', async (req, res) => {
@@ -188,6 +201,7 @@ route(app, 'get', '/api/public/:token', async (req, res) => {
   res.json(data);
 });
 
+require('./council').register({ app, route, db, getS, HttpError });
 const admin = express.Router();
 admin.use(safe(auth));
 admin.use((req,res,next)=>['admin','editor','finance'].includes(req.user.role)?next():bad(res,'غير مصرح لهذا القسم',403));
@@ -208,18 +222,20 @@ route(admin, 'post', '/payers', adminOnly, async (req, res) => {
   });
   res.status(201).json({ ok: true, id: result.insertId });
 });
-const transactionDetails = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,p.account_code,u.name AS created_by_name,bt.id AS transfer_id FROM transactions t LEFT JOIN building_transfers bt ON bt.transaction_id=t.id JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by';
+const transactionDetails = 'SELECT t.id,t.type,t.amount,t.date,t.category,t.note,t.status,t.cancel_reason,t.payer_id,p.name AS payer_name,p.account_code,u.name AS created_by_name,bt.id AS transfer_id,o.original_category FROM transactions t LEFT JOIN transaction_origins o ON o.transaction_id=t.id LEFT JOIN building_transfers bt ON bt.transaction_id=t.id JOIN payers p ON p.id=t.payer_id LEFT JOIN users u ON u.id=t.created_by';
 route(admin, 'get', '/transactions', async (req, res) => {
   const {before_date:date,before_id:id} = req.query;
   const next = date!==undefined || id!==undefined;
   if(next && (!validDate(date)||!validId(id)))return bad(res,'مؤشر صفحة غير صحيح');
   const filters = [];
+  if (req.query.uncategorized === '1') filters.push("BINARY t.category NOT IN ('مياه','خدمات') AND t.status='active'");
   if (req.query.review === '1') filters.push("p.account_code='karim_review' AND t.status='active'");
   if (next) filters.push('(t.date<? OR (t.date=? AND t.id<?))');
   const rows=await db.all(transactionDetails+(filters.length?' WHERE '+filters.join(' AND '):'')+
     ' ORDER BY t.date DESC,t.id DESC LIMIT 501',next?[date,date,Number(id)]:[]);
   const pending = await db.get("SELECT 1 AS found FROM transactions t JOIN payers p ON p.id=t.payer_id WHERE p.account_code='karim_review' AND t.status='active' LIMIT 1");
-  res.json({list:amounts(rows.slice(0,500)),hasMore:rows.length>500,hasReview:!!pending});
+  const uncategorized = await db.get("SELECT COUNT(*) AS n FROM transactions WHERE status='active' AND BINARY category NOT IN ('مياه','خدمات')");
+  res.json({list:amounts(rows.slice(0,500)),hasMore:rows.length>500,hasReview:!!pending,uncategorized:Number(uncategorized.n)});
 });
 route(admin, 'get', '/reports/transactions', async (req,res) => {
   if(!['finance','admin'].includes(req.user.role))return bad(res,'للمدير والمسؤول المالي فقط',403);
@@ -241,7 +257,7 @@ route(admin, 'post', '/transactions', async (req, res) => {
   if (!['income','expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
   if (!validDate(b.date)) return bad(res, 'التاريخ غير صحيح');
   if (!validId(b.payer_id)) return bad(res, 'اختر مسؤول الدفع');
-  if (typeof b.category !== 'string' || !b.category.trim() || b.category.trim().length > 40) return bad(res, 'اختر البند');
+  if (!validCategory(b.category)) return bad(res, 'اختر مياه أو خدمات');
   if (b.note != null && (typeof b.note !== 'string' || b.note.trim().length > 200)) return bad(res, 'الملاحظة غير صالحة');
   const category = b.category.trim();
   const note = b.note?.trim() || null;
@@ -253,33 +269,52 @@ route(admin, 'post', '/transactions', async (req, res) => {
     const prior = await q.get('SELECT payload_hash,transaction_id FROM transaction_requests WHERE user_id=? AND request_key=? FOR UPDATE',[req.user.id,key]);
     if (prior.payload_hash !== hash) throw new HttpError(409,'معرف الطلب مستخدم لبيانات مختلفة');
     if (prior.transaction_id) return {insertId:prior.transaction_id,replayed:true};
-    const payer = await q.get("SELECT id,name FROM payers WHERE id=? AND COALESCE(account_code,'') <> 'karim_review'", [Number(b.payer_id)]);
+    const payer = await q.get("SELECT id,name,account_code FROM payers WHERE id=? AND COALESCE(account_code,'') <> 'karim_review'", [Number(b.payer_id)]);
     if (!payer) throw new HttpError(400, 'اختر مسؤول الدفع');
+    if (categoryFor(payer.account_code) && categoryFor(payer.account_code) !== category) throw new HttpError(400,'اختر حساب أبو كريم المطابق للبند');
     const result = await q.run('INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES(?,?,?,?,?,?,?)',
       [b.type, amount.toFixed(2), b.date, payer.id, category, note, req.user.id]);
-    await log(req.user.id, 'add', 'أُضيف ' + (b.type === 'income' ? 'مدخول' : 'مصروف') + ' ' + fmt(amount) + ' ₪ — ' + (note || category) + ' — ' + payer.name, q);
+    await q.run('INSERT INTO transaction_origins(transaction_id,original_category,author_role) VALUES(?,?,?)',
+      [result.insertId,category,req.user.role]);
+    await log(req.user.id, 'add', 'أُضيف ' + (b.type === 'income' ? 'مدخول' : 'مصروف') + ' ' + fmt(amount) + ' ₪ — ' + (note || category) + ' — ' + payer.name, q, [payer.id]);
     await q.run('UPDATE transaction_requests SET transaction_id=? WHERE user_id=? AND request_key=?',[result.insertId,req.user.id,key]);
     return result;
   });
   res.status(result.replayed ? 200 : 201).json({ id: result.insertId });
 });
-// Correct only the account, preserving the value and identity of any approved transfer.
-route(admin, 'patch', '/transactions/:id/account', async (req,res) => {
+// Reclassify a historical entry without touching the original label, money or other fields.
+async function classifyEntry(req,res) {
   if (!['admin','finance'].includes(req.user.role)) return bad(res,'للمدير والمسؤول المالي فقط',403);
-  const {payer_id,expected_payer} = req.body || {};
-  if (![req.params.id,payer_id,expected_payer].every(validId)) return bad(res,'اختر الحساب');
+  const {payer_id,expected_payer,category,expected_category} = req.body || {};
+  const byAccount = req.path.endsWith('/account');
+  if (![req.params.id,expected_payer].every(validId) || (byAccount ? !validId(payer_id) : !validCategory(category)))
+    return bad(res,'اختر مياه أو خدمات');
   await db.write(async q => {
-    const t = await q.get('SELECT t.id,t.status,t.payer_id,p.account_code,p.name FROM transactions t JOIN payers p ON p.id=t.payer_id WHERE t.id=? FOR UPDATE',[Number(req.params.id)]);
-    if(!t || !t.account_code || t.status !== 'active' || t.payer_id !== Number(expected_payer))
-      throw new HttpError(409,'تغيّرت الحركة أو لا يمكن تصنيفها');
-    const target = await q.get("SELECT id,name FROM payers WHERE id=? AND account_code IN ('karim_services','karim_water')",[Number(payer_id)]);
-    if (!target) throw new HttpError(400,'اختر خدمات أو مياه');
-    if (target.id === t.payer_id) return;
-    await q.run('UPDATE transactions SET payer_id=? WHERE id=?',[target.id,t.id]);
-    await log(req.user.id,'edit','تصنيف الحركة #'+t.id+' من '+t.name+' إلى '+target.name,q);
+    const t = await q.get(`SELECT t.id,t.status,t.category,t.payer_id,p.account_code,p.name
+      FROM transactions t JOIN payers p ON p.id=t.payer_id WHERE t.id=? FOR UPDATE`,[Number(req.params.id)]);
+    if (!t || t.status !== 'active' || t.payer_id !== Number(expected_payer) ||
+        ((!byAccount || expected_category !== undefined) && t.category !== expected_category))
+      throw new HttpError(409,'تغيّرت الحركة، حدّث القائمة');
+    let target = {id:t.payer_id,name:t.name};
+    let next = category;
+    if (byAccount) {
+      if (!t.account_code) throw new HttpError(409,'الحساب غير قابل للنقل');
+      target = await q.get("SELECT id,name,account_code FROM payers WHERE id=? AND account_code IN ('karim_services','karim_water')",[Number(payer_id)]);
+      if (!target) throw new HttpError(400,'اختر حسابًا صحيحًا');
+      next = categoryFor(target.account_code);
+    } else if (t.account_code) {
+      target = await q.get('SELECT id,name FROM payers WHERE account_code=?',
+        [category === 'مياه' ? 'karim_water' : 'karim_services']);
+      if (!target) throw new HttpError(409,'حساب أبو كريم غير موجود');
+    }
+    if (target.id === t.payer_id && t.category === next) return;
+    await q.run('UPDATE transactions SET payer_id=?,category=? WHERE id=?',[target.id,next,t.id]);
+    await log(req.user.id,'edit','تصنيف الحركة #'+t.id+' من '+t.name+' ('+t.category+') إلى '+target.name+' ('+next+')',q,[target.id]);
   });
   res.json({ok:true});
-});
+}
+route(admin,'patch','/transactions/:id/account',classifyEntry);
+route(admin,'patch','/transactions/:id/category',classifyEntry);
 route(admin, 'patch', '/transactions/:id', async (req, res) => {
   if (!validId(req.params.id)) return bad(res, 'معرف غير صحيح');
   const b = req.body || {};
@@ -287,7 +322,7 @@ route(admin, 'patch', '/transactions/:id', async (req, res) => {
   if (!['income','expense'].includes(b.type)) return bad(res, 'نوع الحركة غير صحيح');
   if (!validDate(b.date)) return bad(res, 'التاريخ غير صحيح');
   if (!validId(b.payer_id)) return bad(res, 'اختر مسؤول الدفع');
-  if (typeof b.category !== 'string' || !b.category.trim() || b.category.trim().length > 40) return bad(res, 'اختر البند');
+  if (!validCategory(b.category)) return bad(res, 'اختر مياه أو خدمات');
   if (b.note != null && (typeof b.note !== 'string' || b.note.trim().length > 200)) return bad(res, 'الملاحظة غير صالحة');
   const fields = { type:b.type, amount:Number(b.amount).toFixed(2), date:b.date, payer_id:Number(b.payer_id), category:b.category.trim(), note:b.note?.trim() || null };
   const id = Number(req.params.id);
@@ -298,13 +333,18 @@ route(admin, 'patch', '/transactions/:id', async (req, res) => {
     if (old.status !== 'active') throw new HttpError(409,'لا يمكن تعديل حركة ملغاة');
     const original = await q.get('SELECT account_code FROM payers WHERE id=?',[old.payer_id]);
     if (original.account_code === 'karim_review') throw new HttpError(409,'يجب تصنيف الحركة أولًا بواسطة المدير أو المالي');
-    const payer = await q.get("SELECT id,name FROM payers WHERE id=? AND COALESCE(account_code,'') <> 'karim_review'",[fields.payer_id]);
+    const payer = await q.get("SELECT id,name,account_code FROM payers WHERE id=? AND COALESCE(account_code,'') <> 'karim_review'",[fields.payer_id]);
     if (!payer) throw new HttpError(400,'اختر مسؤول الدفع');
+    if (categoryFor(payer.account_code) && categoryFor(payer.account_code) !== b.category) throw new HttpError(400,'اختر حساب أبو كريم المطابق للبند');
+    if (!validCategory(old.category) && req.user.role === 'editor')
+      throw new HttpError(403,'تصنيف الحركات القديمة للمدير أو المالي');
+    if (b.expected && Object.keys(fields).some(k => String(old[k] ?? '') !== String(b.expected[k] ?? '')))
+      throw new HttpError(409,'تغيّرت الحركة. حدّث القائمة وراجع التعديل.');
     const previous = Object.fromEntries(Object.keys(fields).map(k=>[k,old[k]]));
     if (Object.keys(fields).every(k=>previous[k]===fields[k])) return;
     await q.run('UPDATE transactions SET type=?,amount=?,date=?,payer_id=?,category=?,note=? WHERE id=?',[fields.type,fields.amount,fields.date,fields.payer_id,fields.category,fields.note,id]);
     const describe = v => (v.type==='income'?'مدخول':'مصروف')+' '+v.amount+' ₪، '+v.date+'، مسؤول #'+v.payer_id+'، '+v.category+'، '+(v.note||'بدون ملاحظة');
-    await log(req.user.id,'edit','تعديل حركة #'+id+' — قبل: '+describe(previous)+' — بعد: '+describe(fields),q);
+    await log(req.user.id,'edit','تعديل حركة #'+id+' — قبل: '+describe(previous)+' — بعد: '+describe(fields),q,[old.payer_id,fields.payer_id]);
   });
   res.json({ok:true,id});
 });
@@ -320,7 +360,7 @@ route(admin, 'post', '/transactions/:id/cancel', async (req, res) => {
       throw new HttpError(403,'الحركة بانتظار مراجعة المدير أو المالي');
     if (t.status === 'cancelled') throw new HttpError(400, 'الحركة ملغاة مسبقًا');
     await q.run("UPDATE transactions SET status='cancelled',cancel_reason=? WHERE id=?", [reason.trim(), t.id]);
-    await log(req.user.id, 'cancel', 'أُلغيت حركة ' + fmt(t.amount) + ' ₪ (' + (t.note || t.category) + ') — السبب: ' + reason.trim(), q);
+    await log(req.user.id, 'cancel', 'أُلغيت حركة ' + fmt(t.amount) + ' ₪ (' + (t.note || t.category) + ') — السبب: ' + reason.trim(), q, [t.payer_id]);
   });
   res.json({ ok: true });
 });
@@ -402,6 +442,7 @@ route(admin, 'get', '/backup', adminOnly, async (req, res) => {
   const snapshot = await db.snapshot();
   res.attachment('alfarouq-' + new Date().toISOString().slice(0,10) + '.json').json(snapshot);
 });
+require('./news')({ app, admin, route, db, log, HttpError });
 app.use('/api/admin', admin);
 app.use('/api/building', require('./building')({auth,safe,HttpError,log}));
 async function health(req, res) {

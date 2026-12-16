@@ -78,4 +78,4 @@ function sharedPayer(code, name) {
   if (code === 'karim_review') return 'غير مصنّف';
   return publicNames.get(normalize(name)) || 'مسؤول آخر';
 }
-module.exports = { accounts, classify, splitAccounts, sharedPayer };
+module.exports = { normalize, accounts, classify, splitAccounts, sharedPayer };

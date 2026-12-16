@@ -145,7 +145,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         c.amount +
         ' ← ' +
         total,
-      q
+      q, [p.department]
     );
   }
 
@@ -186,7 +186,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       )
         fail(404, 'المسؤول غير موجود');
       await q.run('UPDATE building_departments SET payer_id=? WHERE code=?', [id, d]);
-      await log(req.user.id, 'building_payer', 'ربط ' + labels[d] + ' بمسؤول الدفع #' + id, q);
+      await log(req.user.id, 'building_payer', 'ربط ' + labels[d] + ' بمسؤول الدفع #' + id, q, [d]);
     });
     res.json({ ok: true });
   });
@@ -210,7 +210,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         Object.assign(b, f);
       }
       const family = await subscribe(q, d, b, fail);
-      await log(req.user.id, 'building_family', 'إضافة اشتراك #' + family + ' في ' + labels[d], q);
+      await log(req.user.id, 'building_family', 'إضافة اشتراك #' + family + ' في ' + labels[d], q, [d]);
       return family;
     });
     res.status(201).json({ id });
@@ -259,7 +259,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       if (identity) {
         if (!manager(req.user) && await q.get(
           'SELECT family_id FROM building_subscriptions WHERE family_id=? AND department<>? LIMIT 1', [id,d]
-        )) fail(403, 'الاسم ورقم الشقة مشتركان بين قسمين. يمكن للمدير أو المالي تعديلهما.');
+        )) fail(403, 'الاسم مشترك بين قسمين. يمكن للمدير أو المالي تعديله.');
         const name = trim(b.name),
           ref = trim(b.reference_code);
         if (!name || name.length > 120 || typeof b.reference_code !== 'string' || ref.length > 60)
@@ -267,14 +267,14 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         try {
           await q.run('UPDATE building_families SET name=?,reference_code=? WHERE id=?', [name, ref, id]);
         } catch (e) {
-          if (e.code === 'ER_DUP_ENTRY') fail(409, 'توجد عائلة بهذا الاسم ورقم الشقة.');
+          if (e.code === 'ER_DUP_ENTRY') fail(409, 'توجد عائلة بهذا الاسم.');
           throw e;
         }
         await q.run(
           "UPDATE building_charges c JOIN building_periods p ON p.id=c.period_id SET c.family_name=? WHERE c.family_id=? AND p.status='open'",
           [name, id]
         );
-        updates.push('تغيير الاسم ورقم الشقة من ' + f.name + ' ' + f.reference_code + ' إلى ' + name + ' ' + ref);
+        updates.push('تغيير الاسم من ' + f.name + ' إلى ' + name);
       }
       if (b.initial_reading !== undefined || b.opening_due !== undefined) {
         const reading = b.initial_reading ?? Number(f.initial_reading),
@@ -322,7 +322,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         updates.push('تعديل بيانات الكشف');
       }
       if (!updates.length) fail(400, 'لا توجد بيانات');
-      await log(req.user.id, 'building_family', labels[d] + ' #' + id + ' ' + updates.join('، '), q);
+      await log(req.user.id, 'building_family', labels[d] + ' #' + id + ' ' + updates.join('، '), q, [d]);
     });
     res.json({ ok: true });
   });
@@ -367,7 +367,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         req.user.id,
         'building_period',
         'إنشاء فترة ' + labels[d] + ' ' + b.starts + ' بسعر ' + rate,
-        q
+        q, [d]
       );
       return p.insertId;
     });
@@ -419,7 +419,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
           rate +
           ' ' +
           unit,
-        q
+        q, [p.department]
       );
     });
     res.json({ ok: true });
@@ -484,7 +484,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
             : allocation === 'full'
               ? ' سداد كامل'
               : ' الأقدم أولًا'),
-        q
+        q, [p.department]
       );
     });
     res.json({ ok: true });
@@ -510,7 +510,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       await verify(q, p.department, c.family_id);
       await log(req.user.id, 'building_reversal',
         'إلغاء ' + payments.length + ' دفعة بقيمة ' + decimal(paid) + ' ₪ للسجل #' + c.id +
-        ' في ' + labels[p.department] + ' — ' + payments.map(x => x.id).join(','), q);
+        ' في ' + labels[p.department] + ' — ' + payments.map(x => x.id).join(','), q, [p.department]);
     });
     res.json({ ok:true });
   });
@@ -541,7 +541,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         req.user.id,
         'building_adjustment',
         'تسوية السجل #' + c.id + ' بقيمة ' + b.amount + ' ₪ — ' + note,
-        q
+        q, [p.department]
       );
     });
     res.json({ ok: true });
@@ -570,7 +570,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         req.user.id,
         'building_reversal',
         'عكس الدفعة #' + id + ' بقيمة ' + x.amount + ' ₪ — ' + note,
-        q
+        q, [p.department]
       );
     });
     res.json({ ok: true });
@@ -602,7 +602,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         req.user.id,
         'building_period',
         (status === 'open' ? 'إعادة فتح' : 'إغلاق') + ' الفترة #' + p.id,
-        q
+        q, [p.department]
       );
     });
     res.json({ ok: true });
@@ -611,94 +611,14 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     const d = check(req.user, req.params.department);
     res.json(await db.transaction((q) => cash(q, d)));
   });
-  route('post', '/:department/transfers', async (req, res) => {
-    const d = req.params.department,
-      b = req.body || {};
-    if (!validAmount(b.amount) || !uuid(b.request_id)) fail(400, 'مبلغ غير صحيح');
-    await db.write(async (q) => {
-      await lock(q, d, req.user);
-      const old = await q.get('SELECT * FROM building_transfers WHERE request_id=?', [b.request_id]);
-      if (old) {
-        if (old.created_by !== req.user.id || old.department !== d || cents(old.amount) !== cents(b.amount))
-          fail(409, 'معرف مكرر');
-        return;
-      }
-      if (cents(b.amount) > cents((await cash(q, d)).available)) fail(400, 'المبلغ يتجاوز المتاح');
-      const t = await q.run(
-        'INSERT INTO building_transfers(department,amount,request_id,created_by) VALUES(?,?,?,?)',
-        [d, decimal(cents(b.amount)), b.request_id, req.user.id]
-      );
-      await log(
-        req.user.id,
-        'building_transfer',
-        'طلب تسليم #' + t.insertId + ' ' + labels[d] + ' ' + b.amount + ' ₪',
-        q
-      );
-    });
-    res.status(201).json({ ok: true });
+  // Past receipts are retained for reconciliation. No collection endpoint can post to cash.
+  route('post', '/:department/transfers', async (req) => {
+    check(req.user, req.params.department);
+    fail(410, 'توقّف تسليم الأموال. يسجّل المالي حركة مستقلة عند الاستلام.');
   });
-  route('post', '/transfer/:id/decision', async (req, res) => {
+  route('post', '/transfer/:id/decision', async (req) => {
     managers(req.user);
-    const id = checkId(req.params.id),
-      { status, date, note = '' } = req.body || {};
-    if (
-      !['accepted', 'rejected'].includes(status) ||
-      !validDate(date) ||
-      typeof note !== 'string' ||
-      note.length > 200
-    )
-      fail(400, 'بيانات غير صحيحة');
-    const transaction_id = await db.write(async (q) => {
-      const t = await q.get('SELECT department FROM building_transfers WHERE id=?', [id]);
-      if (!t) fail(404, 'الطلب غير موجود');
-      const d = await lock(q, t.department, req.user);
-      const current = await q.get('SELECT * FROM building_transfers WHERE id=? FOR UPDATE', [id]);
-      if (current.status === status) return current.transaction_id;
-      if (current.status !== 'pending') fail(409, 'الطلب مغلق');
-      let tx = null;
-      if (status === 'accepted') {
-        if (!d.payer_id) fail(409, 'مسؤول الدفع غير مربوط');
-        const result = await q.run(
-          "INSERT INTO transactions(type,amount,date,payer_id,category,note,created_by) VALUES('income',?,?,?,?,?,?)",
-          [
-            current.amount,
-            date,
-            d.payer_id,
-            t.department === 'services' ? 'خدمات' : 'تعبئة مياه',
-            'تسليم ' + labels[t.department] + ' #' + id,
-            req.user.id,
-          ]
-        );
-        tx = result.insertId;
-      }
-      await q.run('UPDATE building_transfers SET status=?,transaction_id=?,accepted_by=? WHERE id=?', [
-        status,
-        tx,
-        req.user.id,
-        id,
-      ]);
-      await q.run('INSERT INTO building_transfer_decisions(transfer_id,decision_date,note) VALUES(?,?,?)', [
-        id,
-        date,
-        note.trim(),
-      ]);
-      await log(
-        req.user.id,
-        'building_transfer_decision',
-        (tx ? 'استلام' : 'رفض') +
-          ' تسليم #' +
-          id +
-          ' ' +
-          labels[t.department] +
-          ' ' +
-          current.amount +
-          ' ₪ ' +
-          note.trim(),
-        q
-      );
-      return tx;
-    });
-    res.json({ ok: true, transaction_id });
+    fail(410, 'توقّف تسليم الأموال. لا يمكن اعتماد طلبات التسليم.');
   });
   require('./building-excel')({ route, check, checkId, fail, period });
   require('./reports').register({ route, check, fail, period });

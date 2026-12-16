@@ -60,7 +60,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/admin/payers','POST',{name:'QA Payer',duty:'QA Service'},admin.cookie)).status,201);
   const payers = await request('/api/admin/payers','GET',undefined,editor.cookie);
   for(const name of ['أبو كريم الشرفا خدمات','أبو كريم الشرفا مياه','أبو آدم الحلاق','أبو العز شحادة','أبو مصعب صبح']) assert.equal(payers.data.payers.filter(p=>p.name===name).length,1);
-  const body={request_id:randomUUID(),type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'Test'};
+  const body={request_id:randomUUID(),type:'income',amount:12.34,date:'2026-01-01',payer_id:payers.data.payers[0].id,category:'خدمات'};
   assert.equal((await request('/api/admin/transactions','POST',{...body,date:'2026-02-30'},editor.cookie)).status,400);
   assert.equal((await request('/api/admin/transactions','POST',body,editor.cookie,'https://untrusted.invalid')).status,403);
   const tx=await request('/api/admin/transactions','POST',body,editor.cookie);
@@ -72,7 +72,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
   assert.equal((await db.get('SELECT amount FROM transactions WHERE id=?',[tx.data.id])).amount,'12.34');
   const editPath='/api/admin/transactions/'+tx.data.id;
-  const edited={...body,type:'expense',amount:20.25,date:'2026-02-01',payer_id:payers.data.payers[1].id,category:'كهرباء',note:'QA edited'};
+  const edited={...body,type:'expense',amount:20.25,date:'2026-02-01',payer_id:payers.data.payers[1].id,category:'مياه',note:'QA edited'};
   assert.equal((await request(editPath,'PATCH',edited)).status,401);
   assert.equal((await request(editPath,'PATCH',{...edited,amount:-1},editor.cookie)).status,400);
   assert.equal((await request(editPath,'PATCH',edited,editor.cookie)).status,200);
@@ -83,7 +83,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.ok(await db.get("SELECT id FROM audit_log WHERE action='edit' AND user_id=?",[editor.data.user.id]));
   assert.equal((await request(editPath,'PATCH',body,admin.cookie)).status,200);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,12.34);
-  const exp=await request('/api/admin/transactions','POST',{...body,request_id:randomUUID(),type:'expense',amount:2.11,category:'حارس العمارة'},editor.cookie);
+  const exp=await request('/api/admin/transactions','POST',{...body,request_id:randomUUID(),type:'expense',amount:2.11,category:'خدمات'},editor.cookie);
   assert.equal(exp.status,201);
   assert.equal((await request('/api/admin/summary','GET',undefined,editor.cookie)).data.balance,10.23);
   assert.equal((await request('/api/admin/transactions/'+exp.data.id+'/cancel','POST',{reason:'QA expense cancellation'},editor.cookie)).status,200);
@@ -105,7 +105,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
     connection=await mysql.createConnection({host:restored.env.DB_HOST,port:Number(restored.env.DB_PORT),user:restored.env.DB_USER,password:restored.env.DB_PASSWORD,database:restored.env.DB_NAME,allowPublicKeyRetrieval:true,timezone:'Z',dateStrings:['DATE']});
     const {restore}=require('../src/restore');
     const result=await restore(connection,snapshot.data);
-    assert.equal(result.tables,18);
+    assert.equal(result.tables,22);
     await assert.rejects(restore(connection,snapshot.data),/empty/);
     const [rows]=await connection.execute('SELECT amount,status FROM transactions WHERE id=?',[tx.data.id]);
     assert.equal(rows[0].amount,'12.34');

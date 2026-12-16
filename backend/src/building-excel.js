@@ -2,7 +2,7 @@ const db = require('./db');
 const { download } = require('./xlsx');
 const { families, ledger, statement, cash } = require('./ledger');
 const { labels } = require('./accounting');
-const familyHeaders = ['اسم العائلة', 'المرجع', 'القراءة الأولية', 'الرصيد السابق', 'نشط'];
+const familyHeaders = ['اسم العائلة', 'القراءة الأولية', 'الرصيد السابق', 'نشط'];
 const status = {
   unpaid: 'غير مسدد',
   partial: 'جزئي',
@@ -17,7 +17,6 @@ function report(rows) {
       'الفترة',
       'النهاية',
       'اسم العائلة',
-      'المرجع',
       'التعرفة',
       'السابقة',
       'الحالية',
@@ -35,7 +34,6 @@ function report(rows) {
       c.starts,
       c.ends,
       c.family_name,
-      c.reference_code,
       Number(c.rate),
       ...[
         c.previous_reading,
@@ -72,7 +70,6 @@ module.exports = function ({ route, check, checkId, fail, period }) {
             familyHeaders,
             ...data.map((f) => [
               f.name,
-              f.reference_code,
               Number(f.initial_reading),
               Number(f.opening_due),
               f.active,
@@ -86,10 +83,9 @@ module.exports = function ({ route, check, checkId, fail, period }) {
           'balances',
           'الأرصدة الحالية',
           [
-            ['العائلة', 'المرجع', 'الافتتاحي', 'المتبقي', 'الاشتراك'],
+            ['العائلة', 'الافتتاحي', 'المتبقي', 'الاشتراك'],
             ...data.map((f) => [
               f.name,
-              f.reference_code,
               Number(f.opening_due),
               Number(f.remaining),
               f.active ? 'نشط' : 'متوقف',

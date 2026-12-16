@@ -21,8 +21,8 @@ async function ledger(q, department, familyId = null) {
   );
   return balances(rows);
 }
-async function families(q, d) {
-  const entries = await ledger(q, d);
+async function families(q, d, records) {
+  const entries = records ?? await ledger(q, d);
   const latest = new Map(entries.map((c) => [c.family_id, c]));
   const result = await q.all(
     `SELECT f.id,f.name,f.location,f.reference_code,s.active,s.initial_reading,s.opening_due,

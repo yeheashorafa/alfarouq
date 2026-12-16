@@ -10,18 +10,19 @@ async function restore(connection, snapshot) {
   const versions = data.schema_migrations.map((r) => r.version);
   const v4 = versions.includes(4),
     v5 = versions.includes(5),
-    v6 = versions.includes(6);
+    v6 = versions.includes(6), v7 = versions.includes(7);
   const expected = [
     ...schema.coreTables,
     ...(v4 ? schema.buildingTables : []),
     ...(v5 ? schema.settlementTables : []),
+    ...(v7 ? schema.councilTables : []),
   ];
   if (
     !versions.includes(1) ||
     !versions.includes(2) ||
     !versions.includes(3) ||
-    (v5 && !v4) || (v6 && !v5) ||
-    versions.some((v) => ![1, 2, 3, 4, 5, 6].includes(v)) ||
+    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) ||
+    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7].includes(v)) ||
     Object.keys(data).length !== expected.length ||
     expected.some((t) => !Array.isArray(data[t])) ||
     ((v5 || sha256) && checksum(data) !== sha256) ||
@@ -43,6 +44,7 @@ async function restore(connection, snapshot) {
   if (v4) await schema.building(connection);
   if (v5) await schema.settlements(connection);
   if (v6) await schema.collections(connection);
+  if (v7) await schema.council(connection);
   let count = 0;
   await connection.beginTransaction();
   try {
