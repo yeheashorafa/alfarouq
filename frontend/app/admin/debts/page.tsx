@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookOpen, Plus, Minus, History } from 'lucide-react';
+import { BookOpen, Plus, Minus, History, Trash2, Undo2 } from 'lucide-react';
 import { useAuth } from '@/components/auth';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { today, fmtDate, money } from '@/lib/format';
 
 type Deduction = {
@@ -12,8 +12,9 @@ type Deduction = {
 };
 type Debt = {
   id: number; name: string; amount: string; reason: string; paid_on: string;
-  remaining: string; deductions: Deduction[]; author: string;
+  version: string; remaining: string; deductions: Deduction[]; author: string;
 };
+type Removal = {debt: Debt; deduction?: Deduction};
 const endpoint = '/api/admin/debts';
 const amount = (value: string) => money(Number(value));
 const cents = (value: string) => Math.round(Number(value) * 100);
@@ -29,6 +30,7 @@ function Ledger() {
   const [query, search] = useState('');
   const [filter, select] = useState('all');
   const [dialog, open] = useState<'new' | Debt | null>(null);
+  const [removal, askRemoval] = useState<Removal | null>(null);
   const [message, notify] = useState('');
   const [error, fail] = useState('');
   const version = useRef(0);
@@ -46,6 +48,18 @@ function Ledger() {
     }
   }, []);
   useEffect(() => { void load(); return () => { version.current++; }; }, [load]);
+  async function finishRemoval(stale?: string) {
+    if (!removal) return;
+    const {debt, deduction} = removal;
+    notify('');
+    if (deduction && filter === 'settled') select('all');
+    await load();
+    askRemoval(null);
+    if (stale) fail(stale);
+    else notify(deduction
+      ? 'تم حذف الخصم وإرجاع ' + amount(deduction.amount) + ' إلى رصيد ' + debt.name
+      : 'تم حذف مديونية ' + debt.name + ' وجميع خصوماتها');
+  }
   const visible = rows?.filter(d => (d.name.includes(query.trim()) || d.reason.includes(query.trim())) &&
     (filter === 'all' || (filter === 'open') === (cents(d.remaining) > 0)));
   return (
@@ -90,22 +104,33 @@ function Ledger() {
             <div><dt>الخصومات</dt><dd><bdi>{money((cents(d.amount) - cents(d.remaining)) / 100)}</bdi></dd></div>
             <div><dt>المتبقي له</dt><dd className="inc"><bdi>{amount(d.remaining)}</bdi></dd></div>
           </dl>
-          {d.deductions.length > 0 && (
-            <details>
-              <summary><History size={16} aria-hidden /> سجل الخصومات ({d.deductions.length})</summary>
-              <ul>
-                {d.deductions.map(x => (
-                  <li key={x.id}>
-                    <div><strong>{x.category === 'water' ? 'مياه' : 'خدمات'}</strong>
-                      {' · '}<bdi>{fmtDate(x.deducted_on)}</bdi>{x.reason && <div>{x.reason}</div>}</div>
-                    <bdi>{amount(x.amount)}</bdi>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          <div className="debt-footer">
+            {d.deductions.length > 0 && (
+              <details>
+                <summary><History size={16} aria-hidden /> سجل الخصومات ({d.deductions.length})</summary>
+                <ul>
+                  {d.deductions.map(x => (
+                    <li key={x.id}>
+                      <div><strong>{x.category === 'water' ? 'مياه' : 'خدمات'}</strong>
+                        {' · '}<bdi>{fmtDate(x.deducted_on)}</bdi>{x.reason && <div>{x.reason}</div>}</div>
+                      <div className="debt-line-actions">
+                        <bdi>{amount(x.amount)}</bdi>
+                        <button className="btn sm debt-remove" onClick={() => askRemoval({debt:d, deduction:x})}>
+                          <Undo2 size={16} aria-hidden /> حذف الخصم
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <button className="btn sm debt-remove" onClick={() => askRemoval({debt:d})}>
+              <Trash2 size={16} aria-hidden /> حذف المديونية
+            </button>
+          </div>
         </article>
       ))}
+      {removal && <RemovalDialog {...removal} close={() => askRemoval(null)} done={finishRemoval} />}
       {dialog && <DebtDialog debt={dialog === 'new' ? null : dialog} close={() => open(null)}
         saved={() => {
           const added = dialog === 'new';
@@ -190,6 +215,76 @@ function DebtDialog({ debt, saved, close }: { debt: Debt | null; saved: () => vo
           <button type="button" disabled={busy} className="btn ghost" onClick={close}>إلغاء</button>
         </div>
       </form>
+    </dialog>
+  );
+}
+
+function RemovalDialog({debt, deduction, close, done}: Removal & {
+  close: () => void;
+  done: (stale?: string) => Promise<void>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  useEffect(() => {
+    const modal = ref.current!;
+    modal.showModal();
+    return () => modal.close();
+  }, []);
+  async function remove() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    fail('');
+    try {
+      const path = endpoint + '/' + debt.id + (deduction ? '/deductions/' + deduction.id : '');
+      await api(path, {method:'DELETE', body:{confirm:true, version:debt.version}});
+      await done();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+        await done(e.message);
+        return;
+      }
+      fail((e as Error).message);
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog ref={ref} className="pay-dialog debt-confirm" aria-labelledby="remove-debt-title"
+      aria-describedby="remove-debt-info" onCancel={e => { e.preventDefault(); if (!pending.current) close(); }}>
+      <h3 id="remove-debt-title">{deduction ? 'حذف الخصم؟' : 'حذف المديونية كاملة؟'}</h3>
+      <div id="remove-debt-info">
+        <strong>{debt.name}</strong>
+        {deduction ? (
+          <>
+            <p>{deduction.category === 'water' ? 'مياه' : 'خدمات'} · <bdi>{fmtDate(deduction.deducted_on)}</bdi>
+              {deduction.reason && ' · ' + deduction.reason}</p>
+            <p>سيُعاد <bdi>{amount(deduction.amount)}</bdi> إلى الرصيد.</p>
+            <div className="st">المتبقي الآن <bdi>{amount(debt.remaining)}</bdi></div>
+            <div className="st inc">المتبقي بعد الحذف
+              <bdi>{money((cents(debt.remaining) + cents(deduction.amount)) / 100)}</bdi>
+            </div>
+          </>
+        ) : (
+          <>
+            <p><bdi>{fmtDate(debt.paid_on)}</bdi> · {debt.reason}</p>
+            <div className="st">المبلغ الأصلي <bdi>{amount(debt.amount)}</bdi></div>
+            <div className="st">المتبقي له <bdi>{amount(debt.remaining)}</bdi></div>
+            <p className="exp">{debt.deductions.length
+              ? 'سيُحذف هذا السجل وكل خصوماته (' + debt.deductions.length + ') نهائيًا.'
+              : 'سيُحذف هذا السجل نهائيًا.'}</p>
+          </>
+        )}
+      </div>
+      {error && <div className="alert err" role="alert">{error}</div>}
+      <div className="actions">
+        <button className="btn ghost" disabled={busy} onClick={close}>إلغاء</button>
+        <button className="btn danger" disabled={busy} onClick={remove}>
+          {busy ? 'جارٍ الحذف…' : deduction ? 'تأكيد حذف الخصم' : 'تأكيد حذف المديونية'}
+        </button>
+      </div>
     </dialog>
   );
 }
