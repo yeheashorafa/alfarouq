@@ -1,5 +1,7 @@
 const mysql = require('mysql2/promise');
 const schema = require('./schema');
+const { departments } = require('./accounting');
+const { phaseKey } = require('./collection-phase');
 const { checksum } = require('./restore');
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
@@ -100,7 +102,9 @@ function init() {
           ['share_token', crypto.randomBytes(18).toString('base64url')],
           ['building', 'عمارة الفاروق'],
           ['officer', ''],
-          ['opening_balance', '0']
+          ['opening_balance', '0'],
+          // INSERT IGNORE preserves the live setting on restart and after restore.
+          ...departments.map(d => [phaseKey(d), 'trial'])
         ];
         for (const [key, value] of defaults) {
           await q.run('INSERT IGNORE INTO settings(`key`,value) VALUES(?,?)', [key, value]);

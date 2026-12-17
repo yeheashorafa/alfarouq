@@ -16,6 +16,7 @@ const {
   periodEnd,
 } = require('./accounting');
 const { listPeriods, ledger, families, cash, statement, touchesHandover } = require('./ledger');
+const { inTrial } = require('./collection-phase');
 const { subscribe, populate, directory, trim, location } = require('./subscriptions');
 
 module.exports = function ({ auth, safe, HttpError, log }) {
@@ -67,7 +68,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     check(u, record.department);
     if (!write) return record;
     await lock(q, record.department, u);
-    return q.get('SELECT * FROM building_periods WHERE id=? FOR UPDATE', [record.id]);
+    const current = await q.get('SELECT * FROM building_periods WHERE id=? FOR UPDATE', [record.id]);
+    if (!current) fail(404, 'تم حذف الكشف. حدّث الصفحة.');
+    return current;
   }
   function editable(p, u) {
     if (p.status !== 'open' && u.role !== 'admin') fail(403, 'تعديل الفترة المغلقة للمدير فقط');
@@ -328,6 +331,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     res.json({ ok: true });
   });
   require('./family-removal').registerFamilyRemoval({ route, db, check, checkId, fail, lockFamily, log });
+  require('./period-removal').registerPeriodRemoval({ route, db, checkId, fail, lock, lockFamily, log });
   route('get', '/:department/families/:id/statement', async (req, res) => {
     const d = check(req.user, req.params.department);
     const data = await db.transaction((q) => statement(q, d, checkId(req.params.id)));
@@ -345,11 +349,14 @@ module.exports = function ({ auth, safe, HttpError, log }) {
   }
   route('get', '/:department/periods', async (req, res) => {
     const d = check(req.user, req.params.department);
-    const list = await listPeriods(db, d);
-    res.json({
-      periods: list.filter(p => !p.empty_closed),
-      emptyPeriods: list.filter(p => p.empty_closed),
-    });
+    res.json(await db.transaction(async q => {
+      const list = await listPeriods(q, d);
+      return {
+        periods: list.filter(p => !p.empty_closed),
+        emptyPeriods: list.filter(p => p.empty_closed),
+        ...(req.user.role === 'admin' ? { trial: await inTrial(q, d) } : {}),
+      };
+    }));
   });
   route('post', '/:department/periods', async (req, res) => {
     const d = check(req.user, req.params.department),
