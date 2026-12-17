@@ -121,11 +121,11 @@ export default function BuildingFamilies({ department: d, families, admin, manag
                         {statement.rows.map((r) => (
                           <tr key={r.id}>
                             <td data-label="الفترة">{fmtDate(r.starts)}</td>
-                            <td data-label="السابق">{r.previous_due}</td>
-                            <td data-label="الحالي">{r.amount}</td>
-                            <td data-label="التسوية">{r.adjustment}</td>
-                            <td data-label="المدفوع">{r.paid}</td>
-                            <td data-label="المتبقي">{r.remaining}</td>
+                            <td data-label="السابق">{money(Number(r.previous_due))}</td>
+                            <td data-label="الحالي">{money(Number(r.amount))}</td>
+                            <td data-label="التسوية">{money(Number(r.adjustment))}</td>
+                            <td data-label="المدفوع">{money(Number(r.paid))}</td>
+                            <td data-label="المتبقي">{money(Number(r.remaining))}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -256,7 +256,7 @@ export function AddFamily({
             <input className="input" name="name" maxLength={120} required pattern=".*\S.*" />
           </label>
         )}
-        {department !== 'services' && (
+        {department === 'water_internal' && (
           <label>
             قراءة العداد السابقة
             <input
@@ -336,6 +336,7 @@ export function FamilyDialog(props: DialogProps) {
 
 function EditFamily({ family: f, department, busy, run, close, manager, admin, period, row }: DialogProps) {
   const services = department === 'services';
+  const external = department === 'water_external';
   const sharedName = f.shared && !manager;
   const locked = f.has_closed && !admin;
   const entry = period?.status === 'open' ? row : undefined;
@@ -351,7 +352,7 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
     if (!locked) {
       const initial = Number(fields.get('initial'));
       const opening = Number(fields.get('opening'));
-      if (!services && initial !== Number(f.initial_reading)) changes.initial_reading = initial;
+      if (department === 'water_internal' && initial !== Number(f.initial_reading)) changes.initial_reading = initial;
       if (opening !== Number(f.opening_due)) changes.opening_due = opening;
     }
     if (fields.has('active') !== !!f.active) changes.active = fields.has('active');
@@ -360,9 +361,13 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
       const value = !services && reading !== '' ? Number(reading) : null;
       const note = String(fields.get('note')).trim();
       const previous = entry.current_reading === null ? null : Number(entry.current_reading);
-      if (value !== previous || note !== entry.note) {
+      const prior = fields.get('previous');
+      const start = prior === '' || prior === null ? null : Number(prior);
+      const oldStart = entry.previous_reading === null ? null : Number(entry.previous_reading);
+      if (value !== previous || note !== entry.note || (external && start !== oldStart)) {
         changes.current = {
           id: entry.id, current_reading: value, note,
+          ...(external ? { previous_reading: start } : {}),
           expected_reading: entry.current_reading, expected_note: entry.note,
           expected_previous: entry.previous_reading, expected_rate: period.rate,
         };
@@ -385,7 +390,7 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
         'العائلة مشتركة مع قسم آخر. تعديل الاسم متاح للمدير والمالي.' :
         'تعديل الاسم يشمل الخدمات والمياه الداخلية.'}</small>}
       <div className="family-fields">
-        {!services && <label>أول قراءة للعداد
+        {department === 'water_internal' && <label>أول قراءة للعداد
           <input className="input" name="initial" type="number" inputMode="decimal" min="0" max="10000000000"
             step=".001" required defaultValue={f.initial_reading} disabled={locked}/>
         </label>}
@@ -397,6 +402,10 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
       {locked && <small className="muted">أُغلق أول كشف. المدير فقط يقدر يعدّل قيم البداية.</small>}
       {entry && period && <>
         <strong>كشف {fmtDate(period.starts)}</strong>
+        {external && <label>القراءة السابقة
+          <input className="input" name="previous" type="number" inputMode="decimal" min="0" step=".001"
+            max="10000000000" defaultValue={entry.previous_reading ?? ''} required={entry.current_reading !== null}/>
+        </label>}
         {!services && <label>القراءة الحالية
           <input className="input" name="reading" type="number" inputMode="decimal" min="0" step=".001"
             max="10000000000" defaultValue={entry.current_reading ?? ''} required={entry.current_reading !== null}/>

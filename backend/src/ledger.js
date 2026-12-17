@@ -1,4 +1,4 @@
-const { balances, cents, decimal } = require('./accounting');
+const { balances, cents, decimal, serviceAmount } = require('./accounting');
 
 // A closed sheet with no family rows has no readings, charges or payments.
 // An open sheet always counts, even before the first family has been added.
@@ -13,14 +13,14 @@ async function listPeriods(q, department) {
 }
 
 // A single chronological query also retains charges from suspended subscriptions.
-async function ledger(q, department, familyId = null) {
+async function ledger(q, department, familyId = null, legacy = false) {
   const rows = await q.all(
     `SELECT c.*,p.starts,p.ends,p.rate,p.unit,p.status,p.department,s.opening_due,f.reference_code,
    (SELECT MAX(x.id) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
      WHERE x.charge_id=c.id AND r.payment_id IS NULL) AS last_payment_id,
-   COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+   COALESCE((SELECT SUM(COALESCE(x.applied_amount,x.amount)) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
      WHERE x.charge_id=c.id AND r.payment_id IS NULL),0) AS paid,
-   COALESCE((SELECT SUM(x.amount) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
+   COALESCE((SELECT SUM(COALESCE(x.applied_amount,x.amount)) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
      WHERE x.charge_id=c.id AND r.payment_id IS NULL AND x.allocation='current'),0) AS current_only,
    COALESCE((SELECT SUM(a.amount) FROM building_adjustments a WHERE a.charge_id=c.id),0) AS adjustment
    FROM building_periods p JOIN building_charges c ON c.period_id=p.id
@@ -31,7 +31,13 @@ async function ledger(q, department, familyId = null) {
       ' ORDER BY p.starts,c.family_name,c.id',
     familyId === null ? [department] : [department, familyId]
   );
-  return balances(rows);
+  if (legacy) return balances(rows);
+  return balances(rows.map(r => ({
+    ...r,
+    amount: serviceAmount(r.amount),
+    opening_due: serviceAmount(r.opening_due),
+    adjustment: decimal(cents(serviceAmount(r.adjustment)) + cents(r.rounding_delta)),
+  })));
 }
 async function families(q, d, records) {
   const entries = records ?? await ledger(q, d);
@@ -45,7 +51,7 @@ async function families(q, d, records) {
   const closed = new Set(entries.filter(row => row.status === 'closed').map(row => row.family_id));
   return result.map((r) => ({
     ...r, shared: Boolean(r.shared), has_closed: closed.has(r.id),
-    remaining: latest.get(r.id)?.remaining ?? r.opening_due,
+    remaining: latest.get(r.id)?.remaining ?? serviceAmount(r.opening_due),
   }));
 }
 async function cash(q, d) {
@@ -103,7 +109,7 @@ async function statement(q, d, id) {
   if (!family) return null;
   const rows = await ledger(q, d, id);
   const payments = await q.all(
-    `SELECT x.id,x.charge_id,p.starts,x.amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
+    `SELECT x.id,x.charge_id,p.starts,COALESCE(x.applied_amount,ROUND(x.amount)) AS amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
  FROM building_payments x JOIN building_charges c ON c.id=x.charge_id JOIN building_periods p ON p.id=c.period_id JOIN users u ON u.id=x.created_by
  LEFT JOIN building_payment_reversals r ON r.payment_id=x.id LEFT JOIN users v ON v.id=r.created_by
  WHERE p.department=? AND c.family_id=? ORDER BY x.id DESC`,
@@ -121,7 +127,7 @@ async function statement(q, d, id) {
     rows,
     payments,
     adjustments,
-    remaining: rows.at(-1)?.remaining ?? family.opening_due,
+    remaining: rows.at(-1)?.remaining ?? serviceAmount(family.opening_due),
     amount: sum('amount'),
     paid: sum('paid'),
     adjustment: sum('adjustment'),

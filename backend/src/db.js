@@ -96,6 +96,8 @@ function init() {
       if (upgrade) await schema.collections(connection);
       const council = !(await q.get('SELECT version FROM schema_migrations WHERE version=7'));
       if (council) await schema.council(connection);
+      const debts = !(await q.get('SELECT version FROM schema_migrations WHERE version=8'));
+      if (debts) await schema.debts(connection);
       await connection.beginTransaction();
       try {
         const defaults = [
@@ -147,6 +149,10 @@ function init() {
           await require('./council').upgrade(q);
           await q.run('INSERT INTO schema_migrations(version) VALUES(7)');
         }
+        if (debts) {
+          await require('./rounding').upgrade(q);
+          await q.run('INSERT INTO schema_migrations(version) VALUES(8)');
+        }
         await connection.commit();
       } catch (err) {
         await connection.rollback();
@@ -160,9 +166,11 @@ async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
   const tables = schema.tables;
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [7]))) {
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [8]))) {
     throw new Error('Required building migration missing');
   }
+  await get('SELECT chargeable,rounding_delta FROM building_charges LIMIT 1');
+  await get('SELECT applied_amount FROM building_payments LIMIT 1');
   await get('SELECT unit FROM building_periods LIMIT 1');
   await get('SELECT allocation FROM building_payments LIMIT 1');
   const keys = await get('SELECT COUNT(DISTINCT account_code) n FROM payers');

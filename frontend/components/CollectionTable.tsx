@@ -179,7 +179,7 @@ type Props = {
   add: React.ReactNode;
   exports: React.ReactNode;
 };
-const missing = (r: Charge) => r.previous_reading !== null && r.current_reading === null;
+const missing = (r: Charge) => r.department !== 'services' && r.current_reading === null;
 const settled = (r: Charge) => !missing(r) && !Number(r.current_remaining) && Number(r.paid) > 0;
 function state(r: Charge) {
   if (missing(r)) return 'missing';
@@ -210,7 +210,7 @@ export function PeriodPanel({
     [correct, allow] = useState(false);
   const [paying, pay] = useState<Charge | null>(null);
   const [undoing, undo] = useState<Charge | null>(null);
-  const [drafts, edit] = useState<Record<number, string>>({});
+  const [drafts, edit] = useState<Record<number, { current: string; previous: string }>>({});
   const open = p.status === 'open',
     editable = open || (admin && correct);
   const visible = rows.filter(
@@ -324,7 +324,7 @@ export function PeriodPanel({
           </div>
         )}
         <table
-          className={'collection-table ' + (services ? 'monthly' : 'weekly')}
+          className={'collection-table ' + (services ? 'monthly' : p.department === 'water_external' ? 'weekly external' : 'weekly')}
           aria-label={'كشف ' + periodName}
         >
           <SheetHeader unit={p.unit} />
@@ -335,12 +335,13 @@ export function PeriodPanel({
               familyActions={familyActions}
               pay={() => pay(r)}
               undo={() => undo(r)}
-              current={drafts[r.id] ?? r.current_reading ?? ''}
-              update={(value) =>
+              current={drafts[r.id]?.current ?? r.current_reading ?? ''}
+              previous={drafts[r.id]?.previous ?? r.previous_reading ?? ''}
+              update={(value, prior) =>
                 edit((prev) => {
                   const next = { ...prev };
-                  if (value === (r.current_reading ?? '')) delete next[r.id];
-                  else next[r.id] = value;
+                  if (value === (r.current_reading ?? '') && prior === (r.previous_reading ?? '')) delete next[r.id];
+                  else next[r.id] = { current: value, previous: prior };
                   return next;
                 })
               }
@@ -427,6 +428,7 @@ function FamilyRow({
   undo,
   familyActions,
   current,
+  previous,
   update,
 }: Pick<Props, 'services' | 'busy' | 'manager' | 'run' | 'post' | 'familyActions'> & {
   r: Charge;
@@ -435,21 +437,22 @@ function FamilyRow({
   pay: () => void;
   undo: () => void;
   current: string;
-  update: (v: string) => void;
+  previous: string;
+  update: (v: string, prior: string) => void;
 }) {
   const [more, toggle] = useState(false);
   const [hint, setHint] = useState('');
-  useEffect(() => setHint(''), [r.paid, r.remaining, current]);
-  const dirty = !services && current !== (r.current_reading ?? '');
-  const usage = Math.round(Number(current) * 1000) - Math.round(Number(r.previous_reading) * 1000);
-  const valid =
-    current !== '' &&
-    usage >= 0 &&
-    Number(current) <= 1e10 &&
-    Number(Number(current).toFixed(3)) === Number(current);
+  const external = p.department === 'water_external';
+  useEffect(() => setHint(''), [r.paid, r.remaining, current, previous]);
+  const reset = () => update(r.current_reading ?? '', r.previous_reading ?? '');
+  const dirty = !services && (current !== (r.current_reading ?? '') || previous !== (r.previous_reading ?? ''));
+  const usage = Math.round(Number(current) * 1000) - Math.round(Number(previous) * 1000);
+  const valid = usage >= 0 && [previous, current].every(value =>
+    value !== '' && Number(value) >= 0 && Number(value) <= 1e10 &&
+    Number(Number(value).toFixed(3)) === Number(value));
   const amount =
     dirty && valid
-      ? Number((BigInt(usage) * BigInt(Math.round(Number(p.rate) * 100)) + 500n) / 1000n) / 100
+      ? Number((BigInt(usage) * BigInt(Math.round(Number(p.rate) * 100)) + 50000n) / 100000n)
       : Number(r.amount);
   const due = Number(r.remaining),
     past = Number(r.previous_remaining),
@@ -473,13 +476,16 @@ function FamilyRow({
         method: 'PATCH',
         body: {
           current_reading: services ? null : Number(current),
+          ...(external ? { previous_reading: Number(previous) } : {}),
+          expected_previous: r.previous_reading,
+          expected_rate: p.rate,
           note,
           expected_reading: r.current_reading,
           expected_note: r.note,
         },
       })
     );
-    if (ok) update(r.current_reading ?? '');
+    if (ok) reset();
   };
   return (
     <tbody className="family-entry">
@@ -495,7 +501,20 @@ function FamilyRow({
         </th>
         {!services && (
           <>
-            <td className="prior-reading">{r.previous_reading}</td>
+            <td className="prior-reading">
+              {external && editable ? (
+                <input type="number" className="input" lang="en" inputMode="decimal" aria-label="القراءة السابقة"
+                  min="0" max="10000000000" step=".001" required placeholder="السابقة" disabled={busy}
+                  value={previous} onChange={e => update(current, e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (valid && dirty && !busy) void save(r.note);
+                      else e.currentTarget.closest('tr')?.querySelector<HTMLInputElement>('.new-reading input')?.focus();
+                    }
+                  }} />
+              ) : r.previous_reading ?? '—'}
+            </td>
             <td className="new-reading">
               {editable ? (
                 <form
@@ -510,14 +529,14 @@ function FamilyRow({
                     inputMode="decimal"
                     aria-label="القراءة الحالية"
                     className="input"
-                    min={Number(r.previous_reading)}
+                    min={Number(previous)}
                     step=".001"
                     max="10000000000"
                     value={current}
                     required
                     placeholder="أدخل"
                     disabled={busy}
-                    onChange={(e) => update(e.target.value)}
+                    onChange={(e) => update(e.target.value, previous)}
                   />
                   {dirty && (
                     <div className="reading-save">
@@ -528,7 +547,7 @@ function FamilyRow({
                         type="button"
                         className="text-action"
                         aria-label="تراجع عن القراءة"
-                        onClick={() => update(r.current_reading ?? '')}
+                        onClick={reset}
                       >
                         <X size={15} />
                       </button>
@@ -539,7 +558,7 @@ function FamilyRow({
                 (r.current_reading ?? '—')
               )}
               {dirty && !valid && (
-                <small className="exp">{usage < 0 ? 'أقل من السابقة' : 'تحقق من القراءة'}</small>
+                <small className="exp">{!previous ? 'أدخل السابقة' : !current ? 'أدخل الحالية' : usage < 0 ? 'أقل من السابقة' : 'تحقق من القراءة'}</small>
               )}
             </td>
             <td className="used-units">{valid ? usage / 1000 : '—'}</td>

@@ -375,6 +375,8 @@ async function checkUsers(q, id) {
      OR EXISTS(SELECT 1 FROM building_adjustments WHERE created_by=u.id)
      OR EXISTS(SELECT 1 FROM building_payment_reversals WHERE created_by=u.id)
      OR EXISTS(SELECT 1 FROM building_imports WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM building_debts WHERE created_by=u.id)
+     OR EXISTS(SELECT 1 FROM building_debt_deductions WHERE created_by=u.id)
      OR EXISTS(SELECT 1 FROM news_posts WHERE created_by=u.id OR updated_by=u.id)) AS linked
     FROM users u` + (id ? ' WHERE u.id=?' : ' ORDER BY u.id'), id ? [id] : []);
   // Legacy payer identities are separate from logins. Also protect the named
@@ -497,6 +499,7 @@ route(admin, 'get', '/backup', adminOnly, async (req, res) => {
   const snapshot = await db.snapshot();
   res.attachment('alfarouq-' + new Date().toISOString().slice(0,10) + '.json').json(snapshot);
 });
+require('./debts')({ admin, adminOnly, route, db, HttpError });
 require('./news')({ app, admin, route, db, log, HttpError });
 app.use('/api/admin', admin);
 app.use('/api/building', require('./building')({auth,safe,HttpError,log}));

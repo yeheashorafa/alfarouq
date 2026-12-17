@@ -1,7 +1,7 @@
 const db = require('./db');
 const { download } = require('./xlsx');
 const { families, ledger, statement, cash } = require('./ledger');
-const { labels } = require('./accounting');
+const { collection, send } = require('./reports');
 const familyHeaders = ['اسم العائلة', 'القراءة الأولية', 'الرصيد السابق', 'نشط'];
 const status = {
   unpaid: 'غير مسدد',
@@ -143,8 +143,12 @@ module.exports = function ({ route, check, checkId, fail, period }) {
       if (kind !== 'period') fail(404, 'نوع الملف غير معروف');
       const p = await selected(q, req, d);
       const rows = (await ledger(q, d)).filter((r) => r.period_id === p.id);
-      return [p.starts, labels[d], report(rows)];
+      const payer = await q.get(
+        'SELECT p.name FROM building_departments d LEFT JOIN payers p ON p.id=d.payer_id WHERE d.code=?', [d]
+      );
+      return collection(p, payer.name, rows);
     });
+    if (kind === 'period') return send(res, 'xlsx', [result], fail);
     download(res, d + '-' + result[0], result[1], result[2]);
   });
 };

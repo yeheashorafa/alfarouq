@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import ThemeButton from '@/components/ThemeButton';
-import { Newspaper } from 'lucide-react';
+import { Newspaper, BookOpen } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowLeftRight, LayoutDashboard, LogOut, Settings, Users, Droplets, Building2, KeyRound } from 'lucide-react';
@@ -35,6 +35,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: '/admin/transactions', label: 'الحركات', icon: ArrowLeftRight },
     ...(user.role === 'admin' ? [{ href: '/admin/users', label: 'المستخدمون', icon: Users }] : []),
     ...(manager ? [{ href: '/admin/building', label: 'الأقسام', icon: Building2 }] : []),
+    ...(user.role === 'admin' ? [{href:'/admin/debts',label:'مديونات العمارة',icon:BookOpen}] : []),
     ...(manager ? [{href:'/admin/news',label:'أخبارنا',icon:Newspaper}] : []),
     { href: '/admin/settings', label: 'الإعدادات', icon: Settings },
   ];

@@ -26,7 +26,19 @@ const settlementTables = [
 ];
 const councilTables = ['transaction_origins','audit_scopes','news_posts','news_images'];
 const council = connection => sqlFile(connection, '007-council');
-const tables = [...coreTables, ...buildingTables, ...settlementTables, ...councilTables];
+const debtTables = ['building_debts','building_debt_deductions'];
+const tables = [...coreTables, ...buildingTables, ...settlementTables, ...councilTables, ...debtTables];
+async function debts(connection) {
+  await sqlFile(connection, '008-building-debts');
+  // A very small service price can round to zero. Preserve paused vs billable rows on repricing.
+  // Legacy rows keep NULL and use their original recorded fee as before.
+  const [fields] = await connection.query("SHOW COLUMNS FROM building_charges LIKE 'chargeable'");
+  if (!fields.length) await connection.query('ALTER TABLE building_charges ADD COLUMN chargeable TINYINT(1) NULL');
+  const [payments] = await connection.query("SHOW COLUMNS FROM building_payments LIKE 'applied_amount'");
+  if (!payments.length) await connection.query('ALTER TABLE building_payments ADD COLUMN applied_amount DECIMAL(14,2) NULL');
+  const [adjustments] = await connection.query("SHOW COLUMNS FROM building_charges LIKE 'rounding_delta'");
+  if (!adjustments.length) await connection.query('ALTER TABLE building_charges ADD COLUMN rounding_delta DECIMAL(14,2) NOT NULL DEFAULT 0');
+}
 
 async function sqlFile(connection, name) {
   const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', name + '.sql'), 'utf8');
@@ -62,4 +74,4 @@ async function collections(connection) {
     if (!columns.length) await connection.query('ALTER TABLE ' + table + ' ADD COLUMN ' + field + ' ' + type);
   }
 }
-module.exports = { council, councilTables, core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };
+module.exports = { debts, debtTables, council, councilTables, core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };

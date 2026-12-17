@@ -206,7 +206,7 @@ test('shared internal directory, exemptions and arrears across three monthly pri
   const jan = await postPeriod(services, '2026-01-01', '2026-01-31');
   const [c] = (await period(services, jan.id)).rows;
   assert.equal(c.amount, '50.00');
-  assert.equal(c.remaining, '62.25');
+  assert.equal(c.remaining, '62.00');
   await reject(403, inside, '/period/' + jan.id);
   await reject(409, services, '/services/periods', { starts: '2026-02-01', ends: '2026-02-28', rate: 60 });
   await reject(400, services, '/period/' + jan.id + '/charge/' + c.id + '/payment', {
@@ -214,13 +214,13 @@ test('shared internal directory, exemptions and arrears across three monthly pri
     request_id: randomUUID(),
   });
   const k = randomUUID();
-  await Promise.all([pay(services, c, 30.1, k), pay(services, c, 30.1, k)]);
+  await Promise.all([pay(services, c, 30.25, k), pay(services, c, 30.25, k)]);
   await reject(409, services, rowPath(c) + '/payment', { amount: 20, request_id: k });
   await update(services, c, null);
   const after = (await period(services, jan.id)).rows[0];
   assert.equal(after.payment_status, 'partial');
-  assert.equal(after.paid, '30.10');
-  assert.equal(after.remaining, '32.15');
+  assert.equal(after.paid, '30.00');
+  assert.equal(after.remaining, '32.00');
   await close(services, jan.id);
   for (const role of [services, finance]) {
     await reject(403, role, '/period/' + jan.id + '/status', { status: 'open' });
@@ -233,13 +233,13 @@ test('shared internal directory, exemptions and arrears across three monthly pri
   const feb = await postPeriod(services, '2026-02-01', '2026-02-28', 60);
   await reject(409, admin, '/period/' + jan.id + '/status', { status: 'open' });
   const [b] = (await period(finance, feb.id)).rows;
-  assert.equal(b.previous_due, '32.15');
-  assert.equal(b.total_due, '92.15');
+  assert.equal(b.previous_due, '32.00');
+  assert.equal(b.total_due, '92.00');
   const adjustment = { amount: -2, reason: 'دعم عائلة', request_id: randomUUID() };
   await reject(403, services, rowPath(b) + '/adjustment', adjustment);
   await ok(finance, rowPath(b) + '/adjustment', adjustment);
   await ok(finance, rowPath(b) + '/adjustment', adjustment);
-  await pay(services, b, 90.15);
+  await pay(services, b, 90);
   await reject(409, admin, rowPath(c) + '/adjustment', { ...adjustment, request_id: randomUUID() });
   assert.equal((await period(services, feb.id)).rows[0].payment_status, 'paid');
   assert.equal((await period(services, jan.id)).period.rate, '50.00');
@@ -253,7 +253,7 @@ test('shared internal directory, exemptions and arrears across three monthly pri
   assert.equal((await period(services, mar.id)).rows.length, 3);
   const url = '/services/families/' + f.id + '/statement';
   const stmt = await ok(services, url);
-  assert.equal(stmt.paid, '120.25');
+  assert.equal(stmt.paid, '120.00');
   assert.equal(stmt.remaining, '65.00');
   assert.equal(stmt.adjustments.length, 1);
   await reject(404, outside, '/water_external/families/' + f.id + '/statement');
@@ -268,7 +268,7 @@ test('water carry, exact billing and historical admin correction with forward va
   await reject(409, inside, '/period/' + a.id + '/status', { status: 'closed' });
   await reject(400, inside, rowPath(c), { current_reading: 10, note: '' }, 'PATCH');
   await update(inside, c, 12.25);
-  assert.equal((await period(inside, a.id)).rows[0].amount, '6.38');
+  assert.equal((await period(inside, a.id)).rows[0].amount, '6.00');
   await pay(inside, c, 2);
   await close(inside, a.id);
   const preserved = await period(inside,a.id);
@@ -280,16 +280,16 @@ test('water carry, exact billing and historical admin correction with forward va
   const b = await postPeriod(inside, '2026-01-08', '2026-01-15', 4);
   const [next] = (await period(inside, b.id)).rows;
   assert.equal(next.previous_reading, '12.250');
-  assert.equal(next.previous_due, '4.38');
+  assert.equal(next.previous_due, '4.00');
   await update(inside, next, 14.25);
   await update(admin, c, 12.125);
   const revised = (await period(inside, b.id)).rows[0];
   assert.equal(revised.previous_reading, '12.125');
   assert.equal(revised.consumption, '2.125');
-  assert.equal(revised.amount, '8.50');
+  assert.equal(revised.amount, '9.00');
   assert.equal(revised.previous_due, '4.00');
   await reject(409, admin, rowPath(c), { current_reading: 15, note: '' }, 'PATCH');
-  await pay(inside, next, 12.5);
+  await pay(inside, next, 13);
   await reject(409, admin, rowPath(c), { current_reading: 13, note: '' }, 'PATCH');
   assert.equal((await period(inside, b.id)).rows[0].remaining, '0.00');
   await close(inside, b.id);
@@ -313,14 +313,17 @@ test('manual external families, no upload routes, and scoped Excel reports', asy
   assert.ok(subs.every(f => f.location === 'external'));
   const p = await postPeriod(outside,'2026-02-01','2026-02-08',2);
   const [c] = (await period(outside,p.id)).rows;
-  assert.equal(c.previous_due,'4.25');
-  await update(outside,c,25.5,'ملاحظة عداد');
+  assert.equal(c.previous_due,'4.00');
+  assert.equal(c.previous_reading,null);
+  await reject(400,outside,rowPath(c),{current_reading:25.5,note:''},'PATCH');
+  await reject(400,outside,rowPath(c),{previous_reading:26,current_reading:25.5,note:''},'PATCH');
+  await ok(outside,rowPath(c),{previous_reading:22.375,current_reading:25.5,note:'ملاحظة عداد'},'PATCH');
   const result = (await period(outside,p.id)).rows[0];
-  assert.equal(result.remaining,'10.50');
+  assert.equal(result.remaining,'10.00');
   assert.equal(result.note,'ملاحظة عداد');
   const report = readSheet(await ok(finance, sheet + 'period?period=' + p.id));
-  assert.ok(!report[1].values.includes('0002'));
-  assert.equal(report[1].values[6], '3.125');
+  assert.deepEqual(report[4].values, ['اسم العائلة','السابقة','الحالية','الاستهلاك','السعر','المبلغ']);
+  assert.deepEqual(report[5].values, ['عائلة خارجية','22.375','25.5','3.125','2','6']);
   await reject(403, inside, '/water_internal/excel/period?period=' + p.id);
   for (const kind of ['families', 'balances', 'transfers'])
     assert.ok(readSheet(await ok(outside, sheet + kind)).length > 0);
@@ -348,8 +351,8 @@ test('two simultaneous payments cannot overpay, reversal preserves history and d
   const n = await postPeriod(outside, '2026-02-08', '2026-02-15', 7);
   const [debt] = (await period(outside, n.id)).rows;
   assert.equal(debt.amount, '0.00');
-  assert.equal(debt.previous_due, '10.50');
-  await pay(outside, debt, 10.5);
+  assert.equal(debt.previous_due, '10.00');
+  await pay(outside, debt, 10);
   await close(outside, n.id);
   const future = await postPeriod(outside, '2026-02-15', '2026-02-22', 8);
   assert.equal((await period(outside, future.id)).rows.length, 0);
@@ -359,7 +362,7 @@ test('collections stay off the cash balance and old accepted receipts remain imm
   const before = await ok(finance, '/api/admin/summary');
   assert.equal(before.balance,934.75);
   assert.equal(before.count,1);
-  const expected = { services:120.25, water_internal:14.5, water_external:10.5 };
+  const expected = { services:120.25, water_internal:15, water_external:10 };
   for (const d of [services,inside,outside]) {
     const url = '/' + d + '/transfers', amount = expected[d];
     assert.equal((await ok(d,url)).collected, amount);
@@ -399,7 +402,7 @@ test('collections stay off the cash balance and old accepted receipts remain imm
     (p) => p.charge_id === c.id
   );
   await reject(409, admin, rowPath(c) + '/payment/' + p.id + '/reverse', { reason: 'تم التسليم' });
-  console.log('Reconciled 934.75 + 120.25 + 14.50 + 10.50 =', ledger.balance);
+  console.log('Reconciled 934.75 + 120.25 + 15 + 10 =', ledger.balance);
 });
 
 test('public summaries contain allowlisted financial entries only and old share links expire', async () => {
@@ -440,8 +443,8 @@ test('opening corrections, access control, payer changes and financial Excel', a
   await ok(admin, url, { initial_reading: 10, opening_due: 0.5 }, 'PATCH');
   const statement = await ok(admin, url + '/statement');
   assert.equal(statement.rows[0].previous_reading, '10.000');
-  assert.equal(statement.rows[0].amount, '6.38');
-  assert.equal(statement.remaining, '0.88');
+  assert.equal(statement.rows[0].amount, '6.00');
+  assert.equal(statement.remaining, '1.00');
   await ok(admin, url, { initial_reading: 10.125, opening_due: 0 }, 'PATCH');
   await ok(finance, url, { name: 'الاسم الجديد', reference_code: 'U-901' }, 'PATCH');
   const edited = await ok(admin, url + '/statement');
