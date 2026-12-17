@@ -10,19 +10,20 @@ async function restore(connection, snapshot) {
   const versions = data.schema_migrations.map((r) => r.version);
   const v4 = versions.includes(4),
     v5 = versions.includes(5),
-    v6 = versions.includes(6), v7 = versions.includes(7);
+    v6 = versions.includes(6), v7 = versions.includes(7), v8 = versions.includes(8);
   const expected = [
     ...schema.coreTables,
     ...(v4 ? schema.buildingTables : []),
     ...(v5 ? schema.settlementTables : []),
     ...(v7 ? schema.councilTables : []),
+    ...(v8 ? schema.debtTables : []),
   ];
   if (
     !versions.includes(1) ||
     !versions.includes(2) ||
     !versions.includes(3) ||
-    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) ||
-    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7].includes(v)) ||
+    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) || (v8 && !v7) ||
+    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7, 8].includes(v)) ||
     Object.keys(data).length !== expected.length ||
     expected.some((t) => !Array.isArray(data[t])) ||
     ((v5 || sha256) && checksum(data) !== sha256) ||
@@ -45,6 +46,7 @@ async function restore(connection, snapshot) {
   if (v5) await schema.settlements(connection);
   if (v6) await schema.collections(connection);
   if (v7) await schema.council(connection);
+  if (v8) await schema.debts(connection);
   let count = 0;
   await connection.beginTransaction();
   try {
@@ -81,6 +83,13 @@ async function restore(connection, snapshot) {
         "SELECT b.id FROM building_transfers b LEFT JOIN transactions t ON b.transaction_id=t.id WHERE (b.status='accepted' AND (t.id IS NULL OR t.type<>'income' OR t.status<>'active' OR t.amount<>b.amount)) OR (b.status<>'accepted' AND t.id IS NOT NULL) LIMIT 1"
       );
       if (bad.length) throw Error('Inconsistent financial links');
+    }
+    if (v8) {
+      const [invalid] = await connection.query(
+        'SELECT d.id FROM building_debts d JOIN building_debt_deductions x ON x.debt_id=d.id ' +
+        'GROUP BY d.id,d.amount,d.paid_on HAVING SUM(x.amount)>d.amount OR MIN(x.deducted_on)<d.paid_on LIMIT 1'
+      );
+      if (invalid.length) throw Error('Inconsistent debt balance');
     }
     await connection.commit();
     return { tables: expected.length, rows: count };

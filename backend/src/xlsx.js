@@ -54,68 +54,102 @@ function sheetsWorkbook(sheets) {
       each((i, s) => '<sheet name="' + escapeXml(s.title) + '" sheetId="' + i + '" r:id="rId' + i + '"/>') +
       '</sheets></workbook>'
   );
-  add(
-    'xl/styles.xml',
-    '<styleSheet xmlns="' +
-      spreadsheet +
-      '">' +
-      '<fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Arial"/></font></fonts>' +
-      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF183153"/><bgColor indexed="64"/></patternFill></fill></fills>' +
-      '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-      '<cellXfs count="2"><xf xfId="0" fontId="0" fillId="0" borderId="0" numFmtId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>' +
-      '<xf xfId="0" fontId="1" fillId="2" borderId="0" numFmtId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf></cellXfs>' +
-      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
-  );
-  sheets.forEach(({ rows, header = 0 }, index) => {
-    const cells = rows
-      .map((row, i) => {
-        const values = row
-          .map((value, j) => {
-            if (value == null) return '';
-            const ref = String.fromCharCode(65 + j) + (i + 1);
-            const style = i === header || (header && !i) ? 1 : 0;
-            const start = '<c r="' + ref + '" s="' + style + '"';
-            if (typeof value === 'number' && Number.isFinite(value)) return start + '><v>' + value + '</v></c>';
-            return start + ' t="inlineStr"><is><t xml:space="preserve">' + escapeXml(value) + '</t></is></c>';
-          })
-          .join('');
-        return (
-          '<row r="' +
-          (i + 1) +
-          '"' +
-          (i === header ? ' ht="32" customHeight="1"' : '') +
-          '>' +
-          values +
-          '</row>'
-        );
-      })
-      .join('');
-    const end = String.fromCharCode(64 + rows[header].length);
-    const merge = header
-      ? '<mergeCells count="2"><mergeCell ref="A1:' +
-        end +
-        '1"/><mergeCell ref="A2:' +
-        end +
-        '2"/></mergeCells>'
-      : '';
-    add(
-      'xl/worksheets/sheet' + (index + 1) + '.xml',
-      '<worksheet xmlns="' +
-        spreadsheet +
-        '"><sheetViews><sheetView workbookViewId="0" rightToLeft="1"><pane ySplit="' +
-        (header + 1) +
-        '" topLeftCell="A' +
-        (header + 2) +
-        '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
-        '<sheetFormatPr defaultRowHeight="21"/><cols><col min="1" max="1" width="32" customWidth="1"/><col min="2" max="26" width="18" customWidth="1"/></cols><sheetData>' +
-        cells +
-        '</sheetData>' +
-        merge +
-        '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>'
-    );
+  add('xl/styles.xml', styles());
+  sheets.forEach((sheet, index) => {
+    add('xl/worksheets/sheet' + (index + 1) + '.xml', worksheet(sheet));
   });
   return zip.toBuffer();
 }
+
+function styles() {
+  const font = (size, color, bold = false) => '<font>' + (bold ? '<b/>' : '') +
+    '<sz val="' + size + '"/><color rgb="FF' + color + '"/><name val="Arial"/></font>';
+  const fill = color => '<fill><patternFill patternType="solid"><fgColor rgb="FF' + color +
+    '"/><bgColor indexed="64"/></patternFill></fill>';
+  const border = (side, color, style = 'thin') => '<' + side + ' style="' + style + '"><color rgb="FF' + color + '"/></' + side + '>';
+  const xf = (fontId, fillId, borderId, align = 'center') =>
+    '<xf xfId="0" numFmtId="0" fontId="' + fontId + '" fillId="' + fillId + '" borderId="' + borderId +
+    '" applyAlignment="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center" horizontal="' +
+    align + '" wrapText="1"/></xf>';
+  const formats = [
+    xf(0,0,0), xf(1,2,0,'right'), xf(2,2,2,'right'), xf(3,3,1), xf(4,3,1), xf(5,2,1),
+    ...[0,4].flatMap(bg => [xf(0,bg,1),xf(6,bg,1),xf(7,bg,1),xf(8,bg,1)]),
+  ];
+  return '<styleSheet xmlns="' + spreadsheet + '"><fonts count="9">' +
+    font(11,'162B45') + font(18,'FFFFFF',true) + font(12,'FFFFFF') + font(11,'46566C') +
+    font(14,'183153',true) + font(12,'FFFFFF',true) + font(11,'183153',true) +
+    font(11,'176B4D',true) + font(11,'A52330',true) + '</fonts>' +
+    '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+    fill('183153') + fill('EEF3F8') + fill('F1F5F9') + '</fills>' +
+    '<borders count="3"><border/><border>' + ['left','right','top','bottom'].map(side => border(side,'DCE4EE')).join('') +
+    '</border><border>' + border('bottom','B59351','medium') + '</border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="' + formats.length + '">' + formats.join('') + '</cellXfs>' +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+}
+const column = i => String.fromCharCode(65 + i);
+function worksheet({title,subtitle,headers,totals,rows}) {
+  const report = !!headers;
+  const labels = headers || rows[0] || [];
+  const count = Math.max(1, labels.length, ...rows.slice(0,500).map(r => r.length));
+  const widths = Array.from({length:count}, (_,i) => {
+    const key = labels[i] || '';
+    if (/ملاحظ|سبب|تفاصيل/.test(key)) return 36;
+    if (!i || /العائلة|المسؤول|المستلم منه/.test(key)) return 32;
+    if (/الحالة|التاريخ|الوقت|الفترة|النهاية/.test(key)) return 21;
+    return count <= 6 ? 19 : 15;
+  });
+  const merges = [];
+  const merge = (row, left, right) => {
+    if (left < right) merges.push('<mergeCell ref="' + column(left) + row + ':' + column(right) + row + '"/>');
+  };
+  const prefix = [];
+  if (report) {
+    prefix.push([title], [subtitle], [], [], labels);
+    merge(1,0,count-1);
+    merge(2,0,count-1);
+    totals.forEach(([key,value], i) => {
+      const start = Math.floor(i * count / totals.length);
+      const end = Math.floor((i + 1) * count / totals.length) - 1;
+      prefix[2][start] = key;
+      prefix[3][start] = value;
+      merge(3,start,end);
+      merge(4,start,end);
+    });
+  }
+  const header = report ? 4 : 0;
+  const cells = [...prefix, ...rows].map((row,i) => {
+    let height = i === header ? 33 : report && i < header ? [39,32,24,29][i] : 28;
+    const data = Array.from({length:count}, (_,j) => {
+      const v = row[j];
+      let style = i === header ? 5 : i+1;
+      if (i > header) {
+        const status = labels[j] === 'الحالة' && v;
+        style = 6 + ((i - header - 1) % 2) * 4 +
+          (status ? (v === 'دفع' || v === 'مسدد' ? 2 : 3) : j === 0 ? 1 : 0);
+        if (typeof v === 'string') {
+          const lines = v.split(/\r?\n/).reduce((n,t) => n + Math.max(1,Math.ceil(t.length/(widths[j]*0.82))),0);
+          height = Math.min(408, Math.max(height, lines * 18 + 8));
+        }
+      }
+      const start = '<c r="' + column(j) + (i+1) + '" s="' + style + '"';
+      if (v == null) return start + '/>';
+      if (typeof v === 'number' && Number.isFinite(v)) return start + '><v>' + v + '</v></c>';
+      return start + ' t="inlineStr"><is><t xml:space="preserve">' + escapeXml(v) + '</t></is></c>';
+    }).join('');
+    return '<row r="' + (i+1) + '" ht="' + height + '" customHeight="1">' + data + '</row>';
+  }).join('');
+  const cols = widths.map((width,j) => '<col min="' + (j+1) + '" max="' + (j+1) +
+    '" width="' + width + '" customWidth="1"/>').join('');
+  return '<worksheet xmlns="' + spreadsheet + '"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
+    '<sheetViews><sheetView workbookViewId="0" showGridLines="0" rightToLeft="1"><pane ySplit="' +
+    (header+1) + '" topLeftCell="A' + (header+2) + '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+    '<sheetFormatPr defaultRowHeight="28"/><cols>' + cols + '</cols><sheetData>' + cells + '</sheetData>' +
+    (merges.length ? '<mergeCells count="' + merges.length + '">' + merges.join('') + '</mergeCells>' : '') +
+    '<printOptions horizontalCentered="1"/><pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/>' +
+    '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>';
+}
+
 function download(res, name, title, rows) {
   res
     .attachment(name + '.xlsx')

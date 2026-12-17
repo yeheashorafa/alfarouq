@@ -257,6 +257,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                 <NewPeriod
                   key={'new-' + (last?.id || 0)}
                   services={services}
+                  external={d === 'water_external'}
                   last={last}
                   emptyPeriods={data.emptyPeriods}
                   busy={busy || hasDraft}
@@ -333,6 +334,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
 
 function NewPeriod({
   services,
+  external,
   last,
   emptyPeriods,
   busy,
@@ -342,6 +344,7 @@ function NewPeriod({
   submit,
 }: {
   services: boolean;
+  external: boolean;
   last?: Period;
   emptyPeriods: Period[];
   busy: boolean;
@@ -448,7 +451,7 @@ function NewPeriod({
                     </th>
                     {!services && (
                       <>
-                        <td className="prior-reading">{f.initial_reading}</td>
+                        <td className="prior-reading">{external ? '—' : f.initial_reading}</td>
                         <td className="new-reading">—</td>
                         <td className="used-units">—</td>
                         <td className="row-rate" data-unit={unit === 'kg' ? 'الكيلو' : 'الكوب'}>

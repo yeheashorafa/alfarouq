@@ -1,5 +1,5 @@
 const { validAmount } = require('./validation');
-const { validReading, cents } = require('./accounting');
+const { validReading, cents, serviceAmount } = require('./accounting');
 const { families } = require('./ledger');
 const location = (d) => (d === 'water_external' ? 'external' : 'internal');
 const trim = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -25,18 +25,20 @@ function familyData(b, d, fail) {
 }
 async function addCharge(q, p, f) {
   const services = p.department === 'services';
-  const prev = services
+  const external = p.department === 'water_external';
+  const prev = services || external
     ? null
     : await q.get(
         `SELECT c.current_reading FROM building_charges c JOIN building_periods p ON p.id=c.period_id
    WHERE c.family_id=? AND p.department=? AND p.starts<? AND c.current_reading IS NOT NULL ORDER BY p.starts DESC LIMIT 1`,
         [f.id, p.department, p.starts]
       );
-  const reading = services ? null : (prev?.current_reading ?? f.initial_reading);
+  // Only internal meters carry forward. A paused row is debt-only and needs no input.
+  const reading = services ? null : external ? (f.active ? null : 0) : (prev?.current_reading ?? f.initial_reading);
   // Paused accounts with arrears can still settle, with zero new charges or consumption.
   await q.run(
-    'INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount) VALUES(?,?,?,?,?,?)',
-    [p.id, f.id, f.name, reading, f.active ? null : reading, services && f.active ? p.rate : 0]
+    'INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount,chargeable) VALUES(?,?,?,?,?,?,?)',
+    [p.id, f.id, f.name, reading, f.active ? null : reading, services && f.active ? serviceAmount(p.rate) : 0, Number(f.active)]
   );
 }
 async function subscribe(q, d, b, fail) {

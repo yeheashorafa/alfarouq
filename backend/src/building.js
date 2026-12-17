@@ -11,6 +11,7 @@ const {
   decimal,
   signedAmount,
   validReading,
+  serviceAmount,
   waterAmount,
   validPeriod,
   periodEnd,
@@ -104,13 +105,23 @@ module.exports = function ({ auth, safe, HttpError, log }) {
   }
   async function changeReading(q, p, c, b, u) {
     if (typeof b.note !== 'string' || b.note.length > 300) fail(400, 'الملاحظة غير صحيحة');
-    let total = c.amount,
-      current = c.current_reading;
+    const external = p.department === 'water_external';
+    let total = c.amount, previous = c.previous_reading, current = c.current_reading;
     if (p.department !== 'services') {
       current = b.current_reading;
       const noteOnly = current === null && c.current_reading === null;
-      if (!noteOnly) total = amount(c.previous_reading, current, p.rate);
-      if (!noteOnly && (Number(c.current_reading) !== current || c.current_reading === null)) {
+      if (external && !noteOnly) {
+        if (!validReading(b.previous_reading)) fail(400, 'أدخل القراءة السابقة لهذا الأسبوع.');
+        previous = b.previous_reading;
+      } else if (b.previous_reading != null) {
+        fail(400, 'أدخل القراءتين معًا للمياه الخارجية فقط.');
+      }
+      const changed = !noteOnly && (current === null || c.current_reading === null ||
+        Number(c.current_reading) !== current || Number(c.previous_reading) !== Number(previous));
+      // Note edits never reprice historical receipts.
+      if (changed || (c.correctingOpening && !noteOnly))
+        total = amount(previous, current, p.rate);
+      if (changed && !external) {
         const next = await q.get(
           `SELECT c.*,p.rate FROM building_charges c JOIN building_periods p ON p.id=c.period_id
      WHERE c.family_id=? AND p.department=? AND p.starts>? ORDER BY p.starts LIMIT 1 FOR UPDATE`,
@@ -129,7 +140,8 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         }
       }
     }
-    await q.run('UPDATE building_charges SET current_reading=?,amount=?,note=? WHERE id=?', [
+    await q.run('UPDATE building_charges SET previous_reading=?,current_reading=?,amount=?,note=? WHERE id=?', [
+      previous,
       current,
       total,
       b.note.trim(),
@@ -142,9 +154,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       'تحديث السجل #' +
         c.id +
         ' من ' +
-        (c.current_reading ?? '—') +
+        (external ? (c.previous_reading ?? '—') + ' / ' : '') + (c.current_reading ?? '—') +
         ' إلى ' +
-        (current ?? '—') +
+        (external ? (previous ?? '—') + ' / ' : '') + (current ?? '—') +
         '، المبلغ ' +
         c.amount +
         ' ← ' +
@@ -291,9 +303,14 @@ module.exports = function ({ auth, safe, HttpError, log }) {
           [id, d]
         );
         if (first) editable(first, req.user);
-        if (first && d !== 'services' && reading !== Number(f.initial_reading)) {
+        if (d === 'water_external' && reading !== Number(f.initial_reading))
+          fail(400, 'عدّل القراءة السابقة من كشف الأسبوع.');
+        if (first && d === 'water_internal' && reading !== Number(f.initial_reading)) {
           const updatingFirst = current?.id === first.id;
-          if (updatingFirst) current.previous_reading = reading;
+          if (updatingFirst) {
+            current.previous_reading = reading;
+            current.correctingOpening = true;
+          }
           const total = updatingFirst || first.current_reading === null
             ? '0.00'
             : amount(reading, Number(first.current_reading), first.rate);
@@ -428,10 +445,11 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       const rows = await q.all('SELECT * FROM building_charges WHERE period_id=? FOR UPDATE', [p.id]);
       for (const c of rows) {
         // A paused services subscription has a zero base amount, even if it carries a debt.
-        if (p.department === 'services' ? !cents(c.amount) : c.current_reading === null) continue;
+        if (p.department === 'services' ? !(c.chargeable ?? cents(c.amount)) : c.current_reading === null) continue;
+        if (cents(rate) === cents(p.rate)) continue;
         const price =
           p.department === 'services'
-            ? decimal(cents(rate))
+            ? serviceAmount(rate)
             : amount(c.previous_reading, Number(c.current_reading), rate);
         await q.run('UPDATE building_charges SET amount=? WHERE id=?', [price, c.id]);
       }
@@ -461,6 +479,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     await db.write(async (q) => {
       const { p, c } = await charge(q, req);
       const b = req.body || {};
+      if ((Object.hasOwn(b, 'expected_previous') && b.expected_previous !== c.previous_reading) ||
+          (Object.hasOwn(b, 'expected_rate') && b.expected_rate !== p.rate))
+        fail(409, 'تغيّرت القراءة السابقة أو السعر. حدّث الكشف أولًا.');
       if (Object.hasOwn(b, 'expected_reading') && b.expected_reading !== c.current_reading)
         fail(409, 'تغيّرت القراءة، حدّث الكشف أولًا');
       if (Object.hasOwn(b, 'expected_note') && b.expected_note !== c.note)

@@ -7,23 +7,34 @@ const { sheetsWorkbook, mime } = require('./xlsx');
 function send(res, format, reports, fail) {
   if (format === 'json') return res.json({ reports });
   if (format !== 'xlsx') fail(400, 'صيغة غير مدعومة');
-  const sheets = reports.map((r) => ({
-    title: r.title,
-    header: 2,
-    rows: [[r.title], [r.subtitle], r.headers, ...r.rows, [], ...r.totals],
-  }));
-  res.attachment('alfarouq-report.xlsx').type(mime).send(sheetsWorkbook(sheets));
+  res.attachment('alfarouq-report.xlsx').type(mime).send(sheetsWorkbook(reports));
 }
 const sum = (items, field) => items.reduce((v, r) => v + cents(r[field]), 0) / 100;
 const reading = (value) => (value == null ? null : Number(value));
 function collection(p, payer, rows) {
   const water = p.department !== 'services';
   const unit = water ? (p.unit === 'kg' ? 'الكيلو' : 'الكوب') : 'الخدمات';
-  const missing = (r) => water && r.current_reading === null;
+  const title = labels[p.department];
+  const subtitle = [
+    payer || 'غير مربوط',
+    p.starts + ' — ' + p.ends,
+    'سعر ' + unit + ' ' + Number(p.rate) + ' ₪',
+    p.status === 'open' ? 'مفتوحة' : 'مغلقة',
+  ].join('   •   ');
+  if (water) return {
+    title, subtitle,
+    headers: ['اسم العائلة', 'السابقة', 'الحالية', 'الاستهلاك', 'السعر', 'المبلغ'],
+    rows: rows.map(r => [
+      r.family_name, reading(r.previous_reading), reading(r.current_reading), reading(r.consumption),
+      Number(p.rate), r.current_reading === null ? null : Number(r.amount),
+    ]),
+    totals: [
+      ['إجمالي الاستهلاك', rows.reduce((n, r) => n + units(r.consumption), 0) / 1000],
+      ['إجمالي المبلغ', sum(rows, 'amount')],
+    ],
+  };
   const status = (r) =>
-    missing(r)
-      ? 'بانتظار القراءة'
-      : !cents(r.remaining)
+    !cents(r.remaining)
         ? cents(r.paid)
           ? 'دفع'
           : 'لا مستحق'
@@ -33,16 +44,9 @@ function collection(p, payer, rows) {
             ? 'دفع جزئي'
             : 'لم يدفع';
   return {
-    title: labels[p.department],
-    subtitle: [
-      payer || 'غير مربوط',
-      p.starts + ' — ' + p.ends,
-      'سعر ' + unit + ' ' + p.rate + ' ₪',
-      p.status === 'open' ? 'مفتوحة' : 'مغلقة',
-    ].join('   •   '),
+    title, subtitle,
     headers: [
       'اسم العائلة',
-      ...(water ? ['السابقة', 'الحالية', 'الاستهلاك'] : []),
       'السعر',
       'المبلغ',
       'دين سابق',
@@ -56,9 +60,8 @@ function collection(p, payer, rows) {
     ],
     rows: rows.map((r) => [
       r.family_name,
-      ...(water ? [r.previous_reading, r.current_reading, r.consumption].map(reading) : []),
       Number(p.rate),
-      missing(r) ? null : Number(r.amount),
+      Number(r.amount),
       Number(r.previous_due),
       Number(r.adjustment),
       Number(r.paid),
@@ -70,12 +73,6 @@ function collection(p, payer, rows) {
     ]),
     totals: [
       ['العائلات', rows.length],
-      ...(water
-        ? [
-            ['الاستهلاك', rows.reduce((n, r) => n + units(r.consumption), 0) / 1000],
-            ['قراءات ناقصة', rows.filter(missing).length],
-          ]
-        : []),
       ['السابق', sum(rows, 'previous_due')],
       ['الفترة', sum(rows, 'amount')],
       ['التسويات', sum(rows, 'adjustment')],
@@ -154,4 +151,4 @@ async function financial(req, res, fail) {
   });
   send(res, format, [report], fail);
 }
-module.exports = { register, financial };
+module.exports = { register, financial, collection, send };
