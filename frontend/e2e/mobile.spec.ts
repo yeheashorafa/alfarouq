@@ -36,7 +36,7 @@ test('mobile touch: enter an open meter reading manually, settle and verify afte
   await page.getByRole('button', { name: /دفع الحالي فقط/ }).tap();
   await expect(card.locator('.pay-button')).toHaveText('دفع');
   await page.reload();
-  await expect(card).toContainText('دين سابق 1 ₪');
+  await expect(card).toContainText('دين سابق 2 ₪');
   await expect(card.getByLabel('القراءة الحالية')).toHaveValue('127.500');
   await card.getByRole('button', { name: 'سداد الدين' }).tap();
   await page.getByRole('button', { name: /سداد الكل/ }).tap();

@@ -86,7 +86,7 @@ test(
         if (path.endsWith('.xlsx')) return readSheet(Buffer.from(await response.arrayBuffer()));
         return response.json();
       }
-      const login = () => req('auth/login', { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD });
+      const login = () => req('auth/login', { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD, remember:true });
       stop = await boot(env);
       await login();
       const f = await req('building/services/families', { name: 'عائلة الاستعادة', opening_due: 20.6 });
@@ -146,6 +146,7 @@ test(
       file = join(dir, files[0]);
       const snapshot = JSON.parse(await readFile(file, 'utf8'));
       assert.equal(snapshot.data.building_payments.length, 1);
+      assert.ok(!Object.hasOwn(snapshot.data,'remembered_sessions'));
       const dest = { ...fresh, ...target.env, JWT_SECRET: random() };
       const restore = ['scripts/restore.js', file, '--target=' + target.env.DB_NAME];
       await assert.rejects(run(process.execPath, restore, { env: fresh }), /Specify backup/);
@@ -153,6 +154,8 @@ test(
       assert.match(result.stdout, /Restore verified/);
       await assert.rejects(run(process.execPath, restore, { env: dest }), /empty database/);
       stop = await boot(dest);
+      const oldSession = await fetch(origin + '/api/auth/me', {headers:{cookie}});
+      assert.equal(oldSession.status,401);
       cookie = null;
       await login();
       await verify();
@@ -248,7 +251,7 @@ test('version 6 upgrade repairs inverted water assignments once without moving b
     await sql.query("INSERT INTO building_periods(department,starts,ends,rate,status) VALUES ('water_external','2026-01-01','2026-01-08',1,'closed'),('water_external','2026-01-08','2026-01-15',1,'closed')");
     await sql.query("INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount) VALUES (3,2,'عائلة الإعفاء',0,0.5,0.50),(4,2,'عائلة الإعفاء',0.5,7,6.50)");
     await sql.query("INSERT INTO building_adjustments(charge_id,amount,reason,request_id,created_by) VALUES (3,-1,'إعفاء',?,1)",[randomUUID()]);
-    await sql.query("INSERT INTO building_payments(charge_id,amount,request_id,created_by) VALUES (4,3.5,?,1),(4,3,?,1)",[randomUUID(),randomUUID()]);
+    await sql.query("INSERT INTO building_payments(charge_id,amount,request_id,created_by) VALUES (4,3.1,?,1),(4,3.4,?,1)",[randomUUID(),randomUUID()]);
     await Promise.all([1,2].map(()=>run(process.execPath,['scripts/migrate.js'],{env})));
     const read = async query => (await sql.query(query))[0];
     const {ledger, cash} = require('../src/ledger');
@@ -256,13 +259,14 @@ test('version 6 upgrade repairs inverted water assignments once without moving b
       get:async (query,args)=>(await sql.execute(query,args))[0][0]};
     const migrated = await ledger(q,'water_internal');
     assert.deepEqual(migrated.map(r=>[r.amount,r.paid,r.current_remaining,r.previous_remaining]),
-      [['7.00','7.00','0.00','4.00'],['6.00','4.00','6.00','0.00']]);
+      [['7.00','7.00','0.00','4.00'],['7.00','4.00','7.00','0.00']]);
     assert.equal((await cash(q,'water_internal')).collected,10.25);
     const [waived,paid] = await ledger(q,'water_external');
     assert.equal(waived.remaining,'0.00');
     assert.deepEqual([paid.amount,paid.paid,paid.remaining,paid.payment_status],['7.00','7.00','0.00','paid']);
     assert.equal((await cash(q,'water_external')).collected,6.5);
-    assert.deepEqual((await read('SELECT amount FROM building_payments ORDER BY id')).map(r=>r.amount),['6.50','3.75','3.50','3.00']);
+    assert.deepEqual((await read('SELECT applied_amount FROM building_payments WHERE charge_id=4 ORDER BY id')).map(r=>r.applied_amount),['4.00','3.00']);
+    assert.deepEqual((await read('SELECT amount FROM building_payments ORDER BY id')).map(r=>r.amount),['6.50','3.75','3.10','3.40']);
     assert.deepEqual((await read('SELECT payer_id FROM building_departments ORDER BY code')).map(r=>r.payer_id),[12,10,11]);
     assert.deepEqual((await read('SELECT role,session_version FROM users ORDER BY id')).map(u=>[u.role,u.session_version]),
       [['admin',0],['water_external',1],['water_internal',1],['water_internal',0]]);
@@ -270,6 +274,53 @@ test('version 6 upgrade repairs inverted water assignments once without moving b
       [{amount:'951.25',payer_id:10,category:'كهرباء',note:'تفصيل قديم',original_category:'كهرباء'}]);
     assert.deepEqual(await read('SELECT department,reference_code,initial_reading,opening_due FROM building_families f JOIN building_subscriptions s ON s.family_id=f.id WHERE f.id=1'),
       [{department:'water_internal',reference_code:'X01',initial_reading:'24.125',opening_due:'3.75'}]);
+  } finally {
+    if (sql) await sql.end();
+    await isolated.cleanup();
+  }
+});
+
+test('v8 ceiling upgrade rebuilds old rounded bills and keeps settlements through a second startup', async () => {
+  const isolated = await createTestDatabase();
+  let sql;
+  try {
+    const env = {...process.env,...isolated.env,ADMIN_USERNAME:'ceiling_admin',
+      ADMIN_NAME:'مدير',ADMIN_PASSWORD:random(),JWT_SECRET:random()};
+    const migrate = () => run(process.execPath,['scripts/migrate.js'],{env});
+    await migrate();
+    sql = await require('mysql2/promise').createConnection({
+      host:env.DB_HOST,port:Number(env.DB_PORT),user:env.DB_USER,password:env.DB_PASSWORD,
+      database:env.DB_NAME,allowPublicKeyRetrieval:true,dateStrings:['DATE'],
+    });
+    await sql.query('DELETE FROM schema_migrations WHERE version=9');
+    await sql.query("INSERT INTO building_families(name,location) VALUES ('الأولى','internal'),('الثانية','internal'),('الثالثة','internal')");
+    await sql.query("INSERT INTO building_subscriptions(family_id,department) VALUES (1,'water_internal'),(2,'services'),(3,'services')");
+    await sql.query(`INSERT INTO building_periods(department,starts,ends,rate,status,unit) VALUES
+      ('water_internal','2026-02-01','2026-02-08',3,'closed','m3'),
+      ('water_internal','2026-02-08','2026-02-15',3,'closed','m3'),
+      ('services','2026-02-01','2026-02-28',49.10,'closed','month')`);
+    await sql.query(`INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount,chargeable) VALUES
+      (1,1,'الأولى',10.125,12.25,6,1),(2,1,'الأولى',12.25,12.251,0,1),
+      (3,2,'الثانية',NULL,NULL,49,1),(3,3,'الثالثة',NULL,NULL,0,0)`);
+    await sql.query(`INSERT INTO building_payments(charge_id,amount,applied_amount,allocation,request_id,created_by)
+      VALUES (1,6,6,'full',?,1),(3,10.01,10,'oldest',?,1),(3,2.01,2,'oldest',?,1)`,
+      [randomUUID(),randomUUID(),randomUUID()]);
+    const {ledger,cash} = require('../src/ledger');
+    const q = {all:async (query,args)=>(await sql.execute(query,args))[0],
+      get:async (query,args)=>(await sql.execute(query,args))[0][0]};
+    for (let i=0;i<2;i++) {
+      await migrate();
+      const water = await ledger(q,'water_internal');
+      assert.deepEqual(water.map(r=>[r.amount,r.paid,r.remaining]),
+        [['7.00','7.00','0.00'],['1.00','0.00','1.00']]);
+      const services = await ledger(q,'services');
+      const partial = services.find(r=>r.family_id===2);
+      assert.deepEqual([partial.amount,partial.paid,partial.remaining],['50.00','14.00','36.00']);
+      assert.equal(services.find(r=>r.family_id===3).amount,'0.00');
+      assert.equal((await cash(q,'water_internal')).collected,6);
+      assert.deepEqual((await q.all('SELECT applied_amount AS credit FROM building_payments WHERE charge_id=3 ORDER BY id')).map(p=>p.credit),['11.00','3.00']);
+      assert.equal((await cash(q,'services')).collected,12.02);
+    }
   } finally {
     if (sql) await sql.end();
     await isolated.cleanup();

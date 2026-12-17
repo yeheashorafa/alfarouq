@@ -58,11 +58,32 @@ const validCategory = category => ['مياه','خدمات'].includes(category);
 const categoryFor = code => ({karim_services:'خدمات',karim_water:'مياه'})[code];
 const cashCategory = name => validCategory(name) ? name : 'غير مصنّف';
 const secureCookie = () => process.env.COOKIE_SECURE === 'true';
-function issueCookie(res, user) {
+const cookieOptions = () => ({ httpOnly:true, sameSite:'lax', path:'/', secure:secureCookie() });
+const rememberedDays = 30;
+const deviceToken = token => typeof token === 'string' && /^remember\.[A-Za-z0-9_-]{43}$/.test(token);
+const digest = token => crypto.createHmac('sha256', SECRET).update(token).digest();
+
+async function forgetDevice(token) {
+  if (deviceToken(token)) await db.run('DELETE FROM remembered_sessions WHERE token_hash=?', [digest(token)]);
+}
+
+async function issueCookie(req, res, user, remember) {
+  await forgetDevice(req.cookies.token);
+  if (remember) {
+    const token = 'remember.' + crypto.randomBytes(32).toString('base64url');
+    await db.run('DELETE FROM remembered_sessions WHERE expires_at<=UTC_TIMESTAMP()');
+    await db.run(
+      'INSERT INTO remembered_sessions(token_hash,user_id,session_version,expires_at) VALUES(?,?,?,TIMESTAMPADD(DAY,?,UTC_TIMESTAMP()))',
+      [digest(token),user.id,user.session_version,rememberedDays]
+    );
+    res.cookie('token',token,{...cookieOptions(), maxAge:rememberedDays * 864e5});
+    return;
+  }
   const token = jwt.sign({ uid: user.id, sv: user.session_version }, SECRET, {
     algorithm: 'HS256', issuer: ISSUER, expiresIn: '7d'
   });
-  res.cookie('token', token, { httpOnly: true, sameSite: 'lax', path: '/', secure: secureCookie(), maxAge: 7 * 864e5 });
+  // Without Max-Age or Expires this remains a browser-session cookie.
+  res.cookie('token', token, cookieOptions());
 }
 
 const fails = new Map();
@@ -72,7 +93,8 @@ const sweep = setInterval(() => {
 sweep.unref();
 
 route(app, 'post', '/api/auth/login', async (req, res) => {
-  const { username = '', password = '' } = req.body || {};
+  const { username = '', password = '', remember = false } = req.body || {};
+  if (typeof remember !== 'boolean') return bad(res,'خيار تذكّر الدخول غير صحيح');
   if (typeof username !== 'string' || typeof password !== 'string' || username.length > 30 || Buffer.byteLength(password) > 72) {
     return bad(res, 'بيانات الدخول غير صحيحة');
   }
@@ -87,16 +109,27 @@ route(app, 'post', '/api/auth/login', async (req, res) => {
     return bad(res, 'اسم المستخدم أو كلمة المرور غير صحيحة', 401);
   }
   fails.delete(key);
-  issueCookie(res, u);
+  await issueCookie(req, res, u, remember);
   res.json({ user: pub(u) });
 });
 
-route(app, 'post', '/api/auth/logout', (req, res) => {
-  res.clearCookie('token', { path: '/', httpOnly: true, sameSite: 'lax', secure: secureCookie() });
+route(app, 'post', '/api/auth/logout', async (req, res) => {
+  res.clearCookie('token', cookieOptions());
+  await forgetDevice(req.cookies.token);
   res.json({ ok: true });
 });
 
 async function auth(req, res, next) {
+  if (deviceToken(req.cookies.token)) {
+    const user = await db.get(
+      'SELECT u.* FROM remembered_sessions s JOIN users u ON u.id=s.user_id ' +
+      'WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP() AND u.active=1 AND u.session_version=s.session_version',
+      [digest(req.cookies.token)]
+    );
+    if (!user) return bad(res, 'يلزم تسجيل الدخول', 401);
+    req.user = user;
+    return next();
+  }
   let claims;
   try { claims = jwt.verify(req.cookies.token || '', SECRET, { algorithms: ['HS256'], issuer: ISSUER }); }
   catch { return bad(res, 'يلزم تسجيل الدخول', 401); }
@@ -119,7 +152,8 @@ route(app, 'post', '/api/auth/password', auth, async (req, res) => {
   const result = await db.run('UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=? AND password_hash=? AND session_version=? AND active=1',
     [hash, req.user.id, req.user.password_hash, req.user.session_version]);
   if (result.affectedRows !== 1) return bad(res, 'تغيرت الجلسة، سجل الدخول مجددًا', 409);
-  issueCookie(res, { ...req.user, session_version: req.user.session_version + 1 });
+  await issueCookie(req, res, { ...req.user, session_version: req.user.session_version + 1 },
+    deviceToken(req.cookies.token));
   res.json({ ok: true });
 });
 
