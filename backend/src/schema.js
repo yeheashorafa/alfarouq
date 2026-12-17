@@ -50,6 +50,8 @@ async function sqlFile(connection, name) {
 }
 async function core(connection) {
   await sqlFile(connection, '001-initial');
+  // Device sessions are ephemeral. A restore creates an empty table and never imports login tokens.
+  await sqlFile(connection, '009-remembered-sessions');
   await connection.query(
     'CREATE TABLE IF NOT EXISTS transaction_requests (user_id INT UNSIGNED NOT NULL, request_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, payload_hash CHAR(64) CHARACTER SET ascii NOT NULL, transaction_id INT UNSIGNED NULL, PRIMARY KEY(user_id,request_key), FOREIGN KEY(user_id) REFERENCES users(id), FOREIGN KEY(transaction_id) REFERENCES transactions(id)) ENGINE=InnoDB'
   );

@@ -1,4 +1,4 @@
-const { balances, cents, decimal, serviceAmount } = require('./accounting');
+const { balances, cents, decimal, serviceAmount, billAmount } = require('./accounting');
 
 // A closed sheet with no family rows has no readings, charges or payments.
 // An open sheet always counts, even before the first family has been added.
@@ -13,8 +13,8 @@ async function listPeriods(q, department) {
 }
 
 // A single chronological query also retains charges from suspended subscriptions.
-async function ledger(q, department, familyId = null, legacy = false) {
-  const rows = await q.all(
+async function chargeRows(q, department, familyId = null) {
+  return q.all(
     `SELECT c.*,p.starts,p.ends,p.rate,p.unit,p.status,p.department,s.opening_due,f.reference_code,
    (SELECT MAX(x.id) FROM building_payments x LEFT JOIN building_payment_reversals r ON r.payment_id=x.id
      WHERE x.charge_id=c.id AND r.payment_id IS NULL) AS last_payment_id,
@@ -31,10 +31,13 @@ async function ledger(q, department, familyId = null, legacy = false) {
       ' ORDER BY p.starts,c.family_name,c.id',
     familyId === null ? [department] : [department, familyId]
   );
-  if (legacy) return balances(rows);
+}
+
+async function ledger(q, department, familyId = null) {
+  const rows = await chargeRows(q,department,familyId);
   return balances(rows.map(r => ({
     ...r,
-    amount: serviceAmount(r.amount),
+    amount: billAmount(r),
     opening_due: serviceAmount(r.opening_due),
     adjustment: decimal(cents(serviceAmount(r.adjustment)) + cents(r.rounding_delta)),
   })));
@@ -109,7 +112,7 @@ async function statement(q, d, id) {
   if (!family) return null;
   const rows = await ledger(q, d, id);
   const payments = await q.all(
-    `SELECT x.id,x.charge_id,p.starts,COALESCE(x.applied_amount,ROUND(x.amount)) AS amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
+    `SELECT x.id,x.charge_id,p.starts,COALESCE(x.applied_amount,CEIL(x.amount)) AS amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
  FROM building_payments x JOIN building_charges c ON c.id=x.charge_id JOIN building_periods p ON p.id=c.period_id JOIN users u ON u.id=x.created_by
  LEFT JOIN building_payment_reversals r ON r.payment_id=x.id LEFT JOIN users v ON v.id=r.created_by
  WHERE p.department=? AND c.family_id=? ORDER BY x.id DESC`,
@@ -133,4 +136,4 @@ async function statement(q, d, id) {
     adjustment: sum('adjustment'),
   };
 }
-module.exports = { listPeriods, ledger, families, cash, statement, touchesHandover };
+module.exports = { listPeriods, chargeRows, ledger, families, cash, statement, touchesHandover };

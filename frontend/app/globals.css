@@ -147,6 +147,8 @@ background:var(--n9)}
 .lform{display:grid;place-items:center;padding:24px}
 .lcard{width:100%;max-width:400px;display:grid;gap:14px}
 .lcard h2{font-size:22px}
+.lcard .remember-login{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-size:15px;color:var(--text)}
+.remember-login input{flex:none;inline-size:19px;block-size:19px;margin:0;accent-color:var(--n9);cursor:pointer}
 @media(max-width:800px){.login{grid-template-columns:1fr}.lbrand{padding:calc(26px + env(safe-area-inset-top,0px)) 20px 26px;border-inline-end:0;border-bottom:3px solid var(--gold)}.lbrand img{width:96px}}
 
 /* Shared accessibility and small-screen constraints */

@@ -452,7 +452,7 @@ function FamilyRow({
     Number(Number(value).toFixed(3)) === Number(value));
   const amount =
     dirty && valid
-      ? Number((BigInt(usage) * BigInt(Math.round(Number(p.rate) * 100)) + 50000n) / 100000n)
+      ? Number((BigInt(usage) * BigInt(Math.round(Number(p.rate) * 100)) + 99999n) / 100000n)
       : Number(r.amount);
   const due = Number(r.remaining),
     past = Number(r.previous_remaining),

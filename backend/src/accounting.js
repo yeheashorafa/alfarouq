@@ -17,15 +17,24 @@ const decimal = (v) => (v / 100).toFixed(2);
 const validReading = (v) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e10 && Number(v.toFixed(3)) === v;
 const signedAmount = (v) => typeof v === 'number' && validAmount(Math.abs(v));
-// Round once, on the line total. Meter ticks and the tariff keep their original precision.
-const whole = value => Math.sign(value) * Math.floor((Math.abs(value) + 50) / 100) * 100;
+// CEIL the final charge in shekels. Keep meter ticks and tariff cents exact.
+const whole = value => Math.ceil(value / 100) * 100;
 const serviceAmount = rate => decimal(whole(cents(rate)));
 function waterAmount(previous, current, rate) {
   const delta = units(current) - units(previous);
   if (delta < 0) throw new RangeError('Reading decreased');
-  const amount = ((BigInt(delta) * BigInt(cents(rate)) + 50000n) / 100000n) * 100n;
+  const amount = ((BigInt(delta) * BigInt(cents(rate)) + 99999n) / 100000n) * 100n;
   if (amount > 99999999999999n) throw new RangeError('DECIMAL(14,2) overflow');
   return decimal(Number(amount));
+}
+// V8 already rounded some rows down to an integer. Recover the exact basis
+// from the tariff and meter readings without rewriting historical inputs.
+function billAmount(r) {
+  if (r.department === 'services') {
+    return (r.chargeable ?? cents(r.amount)) ? serviceAmount(r.rate) : '0.00';
+  }
+  if (r.current_reading === null || r.previous_reading === null) return serviceAmount(r.amount);
+  return waterAmount(r.previous_reading, r.current_reading, r.rate);
 }
 // Readings are measured seven days apart. A service bill covers a calendar month.
 function periodEnd(d, starts) {
@@ -89,6 +98,7 @@ module.exports = {
   signedAmount,
   whole,
   serviceAmount,
+  billAmount,
   waterAmount,
   periodEnd,
   validPeriod,

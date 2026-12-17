@@ -10,7 +10,7 @@ async function restore(connection, snapshot) {
   const versions = data.schema_migrations.map((r) => r.version);
   const v4 = versions.includes(4),
     v5 = versions.includes(5),
-    v6 = versions.includes(6), v7 = versions.includes(7), v8 = versions.includes(8);
+    v6 = versions.includes(6), v7 = versions.includes(7), v8 = versions.includes(8), v9 = versions.includes(9);
   const expected = [
     ...schema.coreTables,
     ...(v4 ? schema.buildingTables : []),
@@ -22,8 +22,8 @@ async function restore(connection, snapshot) {
     !versions.includes(1) ||
     !versions.includes(2) ||
     !versions.includes(3) ||
-    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) || (v8 && !v7) ||
-    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7, 8].includes(v)) ||
+    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) || (v8 && !v7) || (v9 && !v8) ||
+    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(v)) ||
     Object.keys(data).length !== expected.length ||
     expected.some((t) => !Array.isArray(data[t])) ||
     ((v5 || sha256) && checksum(data) !== sha256) ||
