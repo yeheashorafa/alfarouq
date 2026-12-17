@@ -792,6 +792,8 @@ test('going live is independent, irreversible, invalidates previews and protects
 });
 
 test('building debts are private, idempotent and independent of all collections and cash totals', async () => {
+  // A prior account-lifecycle test revoked the water user's cookie. Test an authenticated collector.
+  await request(water,'/auth/login',{username:water,password});
   const path = '/admin/debts';
   const input = {name:'محمد',reason:'صيانة مصعد خاصة',amount:500,date:'2026-01-01',request_id:randomUUID()};
   for (const [actor, code] of [['guest',401],[finance,403],[service,403],[water,403],['editor',403]]) {
