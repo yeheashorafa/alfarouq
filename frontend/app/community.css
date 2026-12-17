@@ -179,7 +179,19 @@
 .debt-record summary svg{vertical-align:middle;margin-inline-end:4px}
 .debt-record ul{margin:8px 0 0;padding:0}
 .debt-record li{border-top:1px solid var(--line);padding-block:9px}
-.debt-record li>bdi{font-weight:700}
+.debt-footer,.debt-line-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.debt-footer{border-top:1px solid var(--line);padding-top:8px}
+.debt-footer>details[open]{flex-basis:100%}
+.debt-footer>.debt-remove,.debt-line-actions{margin-inline-start:auto}
+.debt-line-actions bdi{font-weight:700}
+.debt-record li>div:first-child{min-width:0;flex:1 1 130px}
+.btn.debt-remove{color:var(--exp);background:transparent;min-height:40px;padding-inline:8px}
+.btn.debt-remove:hover,.btn.debt-remove:focus-visible{background:var(--bg);text-decoration:underline}
+.debt-confirm{overflow-wrap:anywhere}
+.debt-confirm h3,.debt-confirm p{margin:0 0 10px}
+.debt-confirm .st{gap:8px;flex-wrap:wrap}
+.debt-confirm .actions{margin-top:18px}
+.debt-confirm .actions button{flex:auto;white-space:normal;min-height:44px;padding-inline:10px}
 .debt-dialog label,.debt-dialog .input{display:block;min-width:0;width:100%;max-width:100%}
 .debt-dialog input[type=number]{direction:ltr;text-align:right}
 .side{overflow-y:auto}

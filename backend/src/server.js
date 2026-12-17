@@ -216,7 +216,12 @@ async function summary(q, publicOnly = false, restrictAudit = false) {
   }
   const payers = (await q.all("SELECT p.id,p.name,p.duty,p.account_code,COUNT(t.id) AS entries,COALESCE(SUM(CASE WHEN t.type='income' THEN t.amount ELSE 0 END),0) AS received,COALESCE(SUM(CASE WHEN t.type='expense' THEN t.amount ELSE 0 END),0) AS spent FROM payers p LEFT JOIN transactions t ON t.payer_id=p.id AND t.status='active' GROUP BY p.id,p.name,p.duty,p.account_code HAVING COALESCE(p.account_code,'') <> 'karim_review' OR COUNT(t.id)>0 ORDER BY p.id"))
     .map(row => ({ ...row, received: number(row.received), spent: number(row.spent) }));
-  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at FROM audit_log a LEFT JOIN users u ON u.id=a.user_id' + (restrictAudit ? " WHERE a.action IN ('add','edit','cancel','payer','settings')" : '') + ' ORDER BY a.id DESC LIMIT 15');
+  // Private debt deletion receipts contain only retry keys and never appear in the dashboard.
+  const visibleAudit = restrictAudit
+    ? "a.action IN ('add','edit','cancel','payer','settings')"
+    : "a.action NOT IN ('debt_deleted','deduction_deleted')";
+  const audit = await q.all('SELECT a.id,a.action,a.details,u.name AS author,a.created_at AS at ' +
+    'FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE ' + visibleAudit + ' ORDER BY a.id DESC LIMIT 15');
   const recent = amounts(await q.all(transactionSelect + ' ORDER BY t.date DESC,t.id DESC LIMIT 40'));
   return {
     building: await getS('building', q), officer: await getS('officer', q), updatedAt: audit[0]?.at || null,

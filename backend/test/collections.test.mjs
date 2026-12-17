@@ -841,3 +841,116 @@ test('building debts are private, idempotent and independent of all collections 
   assert.ok(!JSON.stringify(await request(finance,'/admin/summary')).includes(input.reason));
   assert.ok(!JSON.stringify(await request('guest','/public/'+before.token)).includes(input.reason));
 });
+
+test('only admin can undo one exact deduction or remove a confirmed debt and its history', async () => {
+  const path = '/admin/debts';
+  const input = {name:'اسم مشترك',reason:'طلب تجريبي',amount:300,date:'2026-01-01',request_id:randomUUID()};
+  const before = await request(admin,'/admin/summary');
+  const families = await request(admin,root+service+'/families');
+  const sheets = await request(admin,root+water+'/periods');
+  const list = async () => (await request(admin,path)).debts;
+  const {id} = await request(admin,path,input,201);
+  const other = await request(admin,path,{...input,request_id:randomUUID()},201);
+  const get = async key => (await list()).find(d=>d.id===key);
+  const parent = path+'/'+id;
+  const history = parent+'/deductions';
+  const item = {amount:50,category:'services',reason:'شهر واحد',date:'2026-01-02',
+    request_id:randomUUID(),expected_remaining:'300.00'};
+  const first = await request(admin,history,item,201);
+  const entry = history+'/'+first.id;
+  const confirmation = record => ({confirm:true,version:record.version});
+  const remove = (url,body,status=200) => request(admin,url,body,status,'DELETE');
+  const one = await get(id);
+  assert.equal(one.remaining,'250.00');
+  const intact = await get(other.id);
+  for (const [role,status] of [['guest',401],[finance,403],[service,403],[water,403],['editor',403]]) {
+    await request(role,parent,confirmation(one),status,'DELETE');
+    await request(role,entry,confirmation(one),status,'DELETE');
+  }
+  for (const body of [{},{confirm:true},{confirm:'true',version:one.version},{version:one.version}]) {
+    await remove(parent,body,400);
+    await remove(entry,body,400);
+  }
+  await remove(path+'/0',confirmation(one),400);
+  await remove(history+'/invalid',confirmation(one),400);
+  await remove(path+'/'+other.id+'/deductions/'+first.id,confirmation(intact),404);
+  assert.deepEqual(await get(id),one);
+  await remove(entry,confirmation(one));
+  const undone = await get(id);
+  assert.equal(undone.remaining,'300.00');
+  assert.deepEqual(undone.deductions,[]);
+  await remove(entry,confirmation(one),404);
+  await request(admin,history,item,409); // a delayed retry cannot recreate the deleted deduction
+
+  const repeat = await request(admin,history,{...item,request_id:randomUUID()},201);
+  const replaced = await get(id);
+  assert.equal(replaced.remaining,one.remaining);
+  assert.notEqual(replaced.version,one.version);
+  await remove(parent,confirmation(one),409);
+  await request(admin,history,{...item,request_id:randomUUID(),amount:250,category:'water',
+    expected_remaining:'250.00'},201);
+  const paid = await get(id);
+  assert.equal(paid.remaining,'0.00');
+  await remove(history+'/'+repeat.id,confirmation(replaced),409);
+  await remove(history+'/'+repeat.id,confirmation(paid));
+  const reopened = await get(id);
+  assert.equal(reopened.remaining,'50.00');
+  assert.deepEqual(reopened.deductions.map(x=>x.category),['water']);
+  await request(admin,history,{...item,request_id:randomUUID(),expected_remaining:'50.00'},201);
+  const settled = await get(id);
+  assert.equal(settled.deductions.length,2);
+  await remove(parent,confirmation(settled));
+  await remove(parent,confirmation(settled),404);
+  await request(admin,path,input,409);
+  assert.equal(await get(id),undefined);
+  assert.deepEqual(await get(other.id),intact);
+  const snapshot = await db.snapshot();
+  assert.ok(!snapshot.data.building_debts.some(d=>d.id===id));
+  assert.ok(!snapshot.data.building_debt_deductions.some(x=>x.debt_id===id));
+  await remove(path+'/'+other.id,confirmation(intact));
+  assert.equal(await get(other.id),undefined);
+  assert.deepEqual(await request(admin,root+service+'/families'),families);
+  assert.deepEqual(await request(admin,root+water+'/periods'),sheets);
+  const after = await request(admin,'/admin/summary');
+  for (const key of ['balance','income','expense','count','buckets','monthly','movements','payers','audit','auditGroups'])
+    assert.deepEqual(after[key],before[key]);
+  for (const data of [after,await request(finance,'/admin/summary'),await request('guest','/public/'+before.token)]) {
+    for (const privateValue of [input.reason,input.request_id,item.request_id])
+      assert.ok(!JSON.stringify(data).includes(privateValue));
+  }
+});
+
+test('competing deletes and a new deduction cannot erase unconfirmed history or double credit a debt', async () => {
+  const path = '/admin/debts';
+  const reviewer = 'debt_reviewer';
+  await request(admin,'/admin/users',{role:'admin',name:'مراجعة',username:reviewer,password},201);
+  await request(reviewer,'/auth/login',{username:reviewer,password});
+  const {id} = await request(admin,path,{name:'تجربة مستقلة',reason:'صيانة',amount:70.75,
+    date:'2026-02-01',request_id:randomUUID()},201);
+  const get = async () => (await request(admin,path)).debts.find(d=>d.id===id);
+  const parent = path+'/'+id, history = parent+'/deductions';
+  const item = {amount:20.25,category:'water',date:'2026-02-02',expected_remaining:'70.75',request_id:randomUUID()};
+  const {id:child} = await request(admin,history,item,201);
+  const send = async (role,url,method,body) => {
+    const response = await fetch(base+url,{method,headers:{cookie:sessions[role],'content-type':'application/json'},
+      body:JSON.stringify(body)});
+    await response.json();
+    return response.status;
+  };
+  const ack = {confirm:true,version:(await get()).version};
+  const results = await Promise.all([admin,reviewer].map(role=>send(role,history+'/'+child,'DELETE',ack)));
+  assert.deepEqual(results.sort(),[200,404]);
+  const empty = await get();
+  assert.equal(empty.remaining,'70.75');
+  const [deleted,added] = await Promise.all([
+    send(admin,parent,'DELETE',{confirm:true,version:empty.version}),
+    send(reviewer,history,'POST',{...item,request_id:randomUUID()})
+  ]);
+  if (deleted===200) {
+    assert.equal(added,404);
+    assert.equal(await get(),undefined);
+  } else {
+    assert.deepEqual([deleted,added],[409,201]);
+    assert.equal((await get()).remaining,'50.50');
+  }
+});
