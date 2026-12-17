@@ -115,6 +115,13 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
   test.setTimeout(160000);
   await login(page, 'services');
   await expect(page.getByRole('button',{name:'إضافة أسبوع قديم'})).toHaveCount(0);
+  await page.getByLabel('الشهر',{exact:true}).fill('2026-01');
+  await button(page,'ابدأ الشهر').click();
+  await saved(page,'تم فتح الشهر');
+  const januaryId = await page.getByLabel('الفترة',{exact:true}).inputValue();
+  await button(page,'إنهاء الشهر').click();
+  await saved(page);
+  await expect(page.locator('.empty-periods summary')).toBeVisible();
   await expect(page.getByRole('table', { name: 'كشف الشهر' })).toBeVisible();
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await button(page, 'إضافة عائلة').click();
@@ -131,9 +138,12 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
   await expect(page.locator('.period-range')).toContainText('29/02/2024');
   await page.getByLabel('الشهر', { exact: true }).fill('2026-01');
   await expect(page.locator('.period-range')).toContainText('31/01/2026');
-  await expect(page.getByLabel('سعر الخدمات')).toHaveValue('50');
+  await expect(page.getByLabel('سعر الخدمات')).toHaveValue('50.00');
+  const prompt = page.waitForEvent('dialog');
   await button(page, 'ابدأ الشهر').click();
+  expect((await prompt).message()).toContain('يوجد كشف فارغ');
   await saved(page, 'تم فتح الشهر');
+  await expect(page.getByLabel('الفترة',{exact:true})).toHaveValue(januaryId);
   const card = page.locator('.family-entry').filter({ hasText: 'سجل التحصيل الخاص' });
   await expect(page.locator('.collection-table thead th')).toHaveText(['اسم العائلة', 'سعر الخدمات', 'الدفع']);
   await expect(card).toContainText('15 ₪');
@@ -237,6 +247,18 @@ for (const d of ['water_internal', 'water_external']) {
   test(d + ' weekly workflow: authentication, usage, part payment and next meter', async ({ page }) => {
     test.setTimeout(100000);
     await login(page, d);
+    // Reproduce the closed, zero-family 21–28 December sheet before entering November.
+    await page.getByLabel('بداية الأسبوع').fill('2026-12-21');
+    await page.getByLabel('سعر الكوب').fill('23');
+    await button(page,'ابدأ الأسبوع').click();
+    await saved(page,'تم فتح الأسبوع');
+    await button(page,'إنهاء الأسبوع').click();
+    await saved(page);
+    await page.reload();
+    await page.locator('.empty-periods summary').click();
+    await expect(page.locator('.empty-periods')).toContainText('21/12/2026');
+    await expect(page.locator('.empty-periods')).toContainText('28/12/2026');
+    await page.locator('.empty-periods summary').click();
     await expect(page.getByRole('table', { name: 'كشف الأسبوع' })).toBeVisible();
     await expect(page.locator('input[type=file]')).toHaveCount(0);
     await button(page, 'إضافة عائلة').click();
@@ -247,16 +269,23 @@ for (const d of ['water_internal', 'water_external']) {
     await page.getByLabel('قراءة العداد السابقة').fill('10.125');
     await button(page, 'حفظ العائلة').click();
     await saved(page, 'تمت إضافة العائلة');
-    await button(page,'إضافة أسبوع قديم').click();
+    await expect(button(page,'إضافة أسبوع قديم')).toBeVisible();
+    if (d === 'water_internal') {
+      await button(page,'إضافة أسبوع قديم').click();
+      await expect(button(page,'ابدأ الأسبوع')).toBeDisabled();
+    }
     await expect(page.locator('input[type=date]')).toHaveCount(1);
-    await expect(button(page,'ابدأ الأسبوع')).toBeDisabled();
     await page.getByLabel('بداية الأسبوع').fill('2024-02-22');
     await expect(page.locator('.period-range')).toContainText('29/02/2024');
-    await page.getByLabel('بداية الأسبوع').fill('2026-04-01');
-    await expect(page.locator('.period-range')).toContainText('08/04/2026');
-    await page.getByLabel('سعر الكوب').fill('2');
+    await page.getByLabel('بداية الأسبوع').fill('2026-11-26');
+    await expect(page.locator('.period-range')).toContainText('03/12/2026');
+    await expect(button(page,'ابدأ الأسبوع')).toBeEnabled();
+    await expect(page.getByLabel('سعر الكوب')).toHaveValue('23.00');
+    await preview(page, d + '-november-start', '.sheet-page');
     await button(page, 'ابدأ الأسبوع').click();
     await saved(page, 'تم فتح الأسبوع');
+    await page.reload();
+    await expect(page.getByLabel('الفترة',{exact:true}).locator('option:checked')).toContainText('26/11/2026');
     const card = page.locator('.family-entry').filter({ hasText: ref });
     await expect(page.locator('.collection-table thead th')).toHaveText([
       'اسم العائلة',
@@ -292,11 +321,11 @@ for (const d of ['water_internal', 'water_external']) {
     await accessibility(page);
     await button(page, 'إنهاء الأسبوع').click();
     await saved(page);
-    await expect(page.getByLabel('بداية الأسبوع')).toHaveValue('2026-04-08');
-    await expect(page.getByLabel('بداية الأسبوع')).toHaveAttribute('min','2026-04-08');
-    await page.getByLabel('بداية الأسبوع').fill('2026-04-07');
+    await expect(page.getByLabel('بداية الأسبوع')).toHaveValue('2026-12-03');
+    await expect(page.getByLabel('بداية الأسبوع')).toHaveAttribute('min','2026-12-03');
+    await page.getByLabel('بداية الأسبوع').fill('2026-12-02');
     await expect(button(page,'ابدأ الأسبوع')).toBeDisabled();
-    await page.getByLabel('بداية الأسبوع').fill('2026-04-08');
+    await page.getByLabel('بداية الأسبوع').fill('2026-12-03');
     await button(page, 'ابدأ الأسبوع').click();
     await saved(page, 'تم فتح الأسبوع');
     await expect(card).toContainText('4.38 ₪');

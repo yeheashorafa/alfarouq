@@ -155,6 +155,39 @@ test('role boundaries, origins, account access and export authorization', async 
   await reject(400, admin, '/services/families', { name: 'عائلة', opening_due: -1 });
 });
 
+test('closed sheets without families do not set the earliest week or month', async () => {
+  for (const d of [inside, outside, services]) {
+    const url = '/' + d + '/periods';
+    const servicesMonth = d === services;
+    const later = servicesMonth
+      ? {starts:'2026-12-01', ends:'2026-12-31', rate:50}
+      : {starts:'2026-12-21', ends:'2026-12-28', rate:23};
+    const earlier = servicesMonth
+      ? {starts:'2026-11-01', ends:'2026-11-30', rate:50}
+      : {starts:'2026-11-26', ends:'2026-12-03', rate:23};
+    const empty = await ok(d, url, later);
+    await reject(409,d,url,earlier); // Empty but still open.
+    await close(d,empty.id);
+    const saved = await period(d,empty.id);
+    assert.deepEqual(saved.rows,[]);
+    const backdated = await ok(d,url,earlier);
+    const list = await ok(d,url);
+    assert.deepEqual(list.periods.map(p=>p.id),[backdated.id]);
+    assert.deepEqual(list.emptyPeriods.map(p=>p.id),[empty.id]);
+    assert.deepEqual(await period(d,empty.id),saved);
+    await reject(409,admin,'/period/'+empty.id+'/status',{status:'open'});
+    await close(d,backdated.id);
+    await reject(409,d,url,earlier);
+    await reject(409,d,url,{...earlier,reuse_empty_id:empty.id});
+    const reuse = {...earlier,reuse_empty_id:backdated.id};
+    const attempts = await Promise.all([request(d,url,reuse),request(d,url,reuse)]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[201,409]);
+    assert.equal(attempts.find(r=>r.status===201).data.id,backdated.id);
+    await close(d,backdated.id);
+    assert.equal((await ok(d,url)).emptyPeriods.length,2);
+  }
+});
+
 test('shared internal directory, exemptions and arrears across three monthly prices', async () => {
   const f = await ok(services, '/services/families', {
     name: 'اسم محمي',
@@ -238,6 +271,12 @@ test('water carry, exact billing and historical admin correction with forward va
   assert.equal((await period(inside, a.id)).rows[0].amount, '6.38');
   await pay(inside, c, 2);
   await close(inside, a.id);
+  const preserved = await period(inside,a.id);
+  await reject(409,inside,'/water_internal/periods',{starts:'2025-12-01',rate:23});
+  await reject(409,inside,'/water_internal/periods',{starts:'2026-01-01',rate:23,reuse_empty_id:a.id});
+  assert.deepEqual(await period(inside,a.id),preserved);
+  await close(admin,a.id,'open');
+  await close(admin,a.id);
   const b = await postPeriod(inside, '2026-01-08', '2026-01-15', 4);
   const [next] = (await period(inside, b.id)).rows;
   assert.equal(next.previous_reading, '12.250');

@@ -15,7 +15,7 @@ const {
   validPeriod,
   periodEnd,
 } = require('./accounting');
-const { ledger, families, cash, statement, touchesHandover } = require('./ledger');
+const { listPeriods, ledger, families, cash, statement, touchesHandover } = require('./ledger');
 const { subscribe, populate, directory, trim, location } = require('./subscriptions');
 
 module.exports = function ({ auth, safe, HttpError, log }) {
@@ -334,10 +334,21 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     if (!data) fail(404, 'الاشتراك غير موجود');
     res.json(data);
   });
+  // Creation and reopening share the same chronological and single-open-sheet rule.
+  function checkStart(periods, d, starts, reopeningId) {
+    const active = periods.filter(p => p.id !== reopeningId && !p.empty_closed);
+    if (active.some(p => p.status === 'open'))
+      fail(409, d === 'services' ? 'أغلق الشهر المفتوح أولًا' : 'أغلق الأسبوع المفتوح أولًا');
+    const last = active[0];
+    if (last && (starts < last.ends || (d === 'services' && starts === last.ends)))
+      fail(409, 'يوجد كشف فيه عائلات مسجّلة. اختر فترة بعد آخر كشف.');
+  }
   route('get', '/:department/periods', async (req, res) => {
     const d = check(req.user, req.params.department);
+    const list = await listPeriods(db, d);
     res.json({
-      periods: await db.all('SELECT * FROM building_periods WHERE department=? ORDER BY starts DESC', [d]),
+      periods: list.filter(p => !p.empty_closed),
+      emptyPeriods: list.filter(p => p.empty_closed),
     });
   });
   route('post', '/:department/periods', async (req, res) => {
@@ -357,14 +368,22 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     }
     const id = await db.write(async (q) => {
       await lock(q, d, req.user);
-      const last = await q.get(
-        'SELECT * FROM building_periods WHERE department=? ORDER BY starts DESC LIMIT 1',
-        [d]
-      );
-      if (last?.status === 'open')
-        fail(409, d === 'services' ? 'أغلق الشهر المفتوح أولًا' : 'أغلق الأسبوع المفتوح أولًا');
-      if (last && (b.starts < last.ends || (d === 'services' && b.starts === last.ends)))
-        fail(409, 'هذه الفترة تتداخل مع كشف سابق أو تسبقه. اختر فترة بعد آخر كشف.');
+      const list = await listPeriods(q, d);
+      checkStart(list, d, b.starts);
+      const placeholder = list.find(p => p.starts === b.starts);
+      if (placeholder || b.reuse_empty_id !== undefined) {
+        // A prior empty date still owns its unique key. Recheck its identity and
+        // emptiness after locking. Never merge, delete or replace a populated sheet.
+        if (!placeholder?.empty_closed || placeholder.id !== b.reuse_empty_id || placeholder.ends !== ends)
+          fail(409, 'تغيّر الكشف أو يوجد كشف فارغ بهذا التاريخ. حدّث الصفحة وأكّد استخدامه.');
+        await q.run("UPDATE building_periods SET status='open',rate=?,unit=? WHERE id=?",
+          [rate,unit,placeholder.id]);
+        await populate(q, { id: placeholder.id, department: d, starts: b.starts, rate });
+        await log(req.user.id, 'building_period',
+          'بدء كشف فارغ سابق #' + placeholder.id + ' ' + labels[d] + ' ' + b.starts +
+          '، السعر من ' + placeholder.rate + ' إلى ' + rate, q, [d]);
+        return placeholder.id;
+      }
       const p = await q.run(
         'INSERT INTO building_periods(department,starts,ends,rate,unit) VALUES(?,?,?,?,?)',
         [d, b.starts, ends, rate, unit]
@@ -589,13 +608,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       const p = await period(q, req.params.id, req.user, true);
       if (status === 'open') {
         if (req.user.role !== 'admin') fail(403, 'إعادة الفتح للمدير فقط');
-        if (
-          await q.get('SELECT id FROM building_periods WHERE department=? AND starts>? LIMIT 1', [
-            p.department,
-            p.starts,
-          ])
-        )
-          fail(409, 'توجد فترة لاحقة، استخدم التصحيح الإداري من الأرشيف');
+        const list = await listPeriods(q, p.department);
+        checkStart(list, p.department, p.starts, p.id);
+        if (list.find(r => r.id === p.id)?.empty_closed) await populate(q, p);
       } else if (
         p.department !== 'services' &&
         (await q.get('SELECT id FROM building_charges WHERE period_id=? AND current_reading IS NULL LIMIT 1', [

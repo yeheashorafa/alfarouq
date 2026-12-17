@@ -138,3 +138,8 @@
   .period-mode,.period-range{padding:8px 9px;font-size:13px}
   .period-mode .btn{min-height:40px}
 }
+
+.empty-periods{border-block-start:1px solid var(--line);color:var(--muted);font-size:14px;padding-inline:12px}
+.empty-periods summary{padding-block:10px;cursor:pointer;color:var(--text)}
+.empty-periods p{margin:0}
+.empty-periods ul{max-height:10rem;overflow:auto;padding-inline-start:20px}
