@@ -306,11 +306,11 @@ test('water meter repricing, scoped exports, exact filter dates and all-departme
     ids[d] = p.id;
     const [c] = (await period(admin, p.id)).rows;
     const charge = root + 'period/' + p.id + '/charge/' + c.id;
-    await patch(admin, charge, { current_reading: 127.75, note: 'يدوي', expected_reading: null });
+    await patch(admin, charge, { ...(d === 'water_external' ? { previous_reading:125.625 } : {}), current_reading: 127.75, note: 'يدوي', expected_reading: null });
     await patch(admin, charge, { current_reading: 127.8, note: 'قديم', expected_reading: null }, 409);
     await patch(admin, root + 'period/' + p.id + '/rate', { rate: 4, expected_rate: 3, unit: 'm3' });
     const [updated] = (await period(admin, p.id)).rows;
-    assert.equal(updated.amount, '8.50');
+    assert.equal(updated.amount, '9.00');
     assert.equal(updated.unit, 'm3');
   }
   ids.services = (await request(service, root + service + '/periods')).periods.at(-1).id;
@@ -320,13 +320,29 @@ test('water meter repricing, scoped exports, exact filter dates and all-departme
   await request(water, query + 'water_internal=' + ids.water_external + '&format=xlsx', undefined, 403);
   await request('editor', query + all + '&format=xlsx', undefined, 403);
   const one = await request(water, query + 'water_internal=' + ids.water_internal + '&format=xlsx');
-  assert.ok(readSheet(one).some((r) => r.values.includes('8.5') && r.values.includes('2.125')));
+  assert.ok(readSheet(one).some((r) => r.values.includes('9') && r.values.includes('2.125')));
   const json = await request(finance, query + all + '&format=json');
   assert.equal(json.reports.length, 3);
+  for (const report of json.reports.slice(0,2)) {
+    assert.deepEqual(report.headers,['اسم العائلة','السابقة','الحالية','الاستهلاك','السعر','المبلغ']);
+    assert.deepEqual(report.rows[0].slice(1),[125.625,127.75,2.125,4,9]);
+    assert.ok(!JSON.stringify(report).includes('يدوي'));
+    assert.equal(report.totals.length,2);
+  }
+  const book = readSheet(one);
+  assert.deepEqual(book[4].values,json.reports[0].headers);
+  assert.deepEqual(book[5].values,json.reports[0].rows[0].map(String));
+  assert.ok(json.reports[2].headers.includes('ملاحظات'));
   assert.match(json.reports[2].subtitle, /2026-03-01/);
   assert.ok(json.reports[2].rows.some((r) => r.includes('باقي دين سابق')));
   const zip = new Zip(await request(admin, query + all + '&format=xlsx'));
   assert.equal(zip.getEntries().filter((x) => x.entryName.startsWith('xl/worksheets/')).length, 3);
+  const xml = zip.readAsText('xl/worksheets/sheet1.xml');
+  assert.match(xml,/rightToLeft="1"/);
+  assert.match(xml,/ySplit="5"/);
+  assert.match(xml,/orientation="landscape"/);
+  assert.match(xml,/mergeCell ref="A1:F1"/);
+  assert.match(zip.readAsText('xl/styles.xml'),/FFB59351/);
   const scope = '/admin/reports/transactions?from=2026-01-02&to=2026-01-02';
   await request(water, scope + '&format=json', undefined, 403);
   await request(admin, scope + '&payer=no&format=json', undefined, 400);
@@ -334,7 +350,8 @@ test('water meter repricing, scoped exports, exact filter dates and all-departme
   assert.equal(filtered.reports[0].rows.length, 2);
   assert.equal(filtered.reports[0].totals.at(-1)[1], 74.5);
   const financial = readSheet(await request(admin, scope + '&format=xlsx'));
-  assert.ok(financial.some((r) => r.values.includes('الصافي') && r.values.includes('54.5')));
+  assert.ok(financial.some((r) => r.values.includes('الصافي')));
+  assert.ok(financial[3].values.includes('54.5'));
 });
 
 async function lookup(role, family) {
@@ -722,6 +739,23 @@ test('recheck a disabled user when a named movement is posted after the delete p
   assert.equal((await user()).active,0);
 });
 
+test('external weeks accept independent reading pairs and reject stale changes to either endpoint', async () => {
+  const d = 'water_external', url = root + d;
+  const [p] = (await request(admin,url + '/periods')).periods;
+  const [c] = (await period(admin,p.id)).rows;
+  await request(admin,root + 'period/' + p.id + '/status',{status:'closed'});
+  const next = await request(admin,url + '/periods',{starts:p.ends,rate:3},201);
+  const current = async () => (await period(admin,next.id)).rows[0];
+  const row = await current();
+  assert.deepEqual([row.previous_reading,row.current_reading,row.previous_due],[null,null,'9.00']);
+  await patch(admin,chargePath(row),{previous_reading:0,current_reading:2.5,note:'من الصفر'});
+  await patch(admin,chargePath(row),{previous_reading:1,current_reading:2.5,expected_previous:null,note:''},409);
+  await patch(admin,chargePath(c),{previous_reading:200,current_reading:204,note:'أسبوع قديم'});
+  const updated = await current();
+  assert.deepEqual([updated.previous_reading,updated.current_reading,updated.amount,updated.previous_due],
+    ['0.000','2.500','8.00','16.00']);
+});
+
 test('going live is independent, irreversible, invalidates previews and protects even unpaid family rows', async () => {
   const d = 'water_external', url = root + d;
   const all = periodRemoval(d);
@@ -755,4 +789,53 @@ test('going live is independent, irreversible, invalidates previews and protects
   assert.equal((await live()).emptyPeriods.length,0);
   assert.equal((await period(admin,sheet.id)).rows[0].family_id,f.id);
   assert.equal((await live()).trial,false);
+});
+
+test('building debts are private, idempotent and independent of all collections and cash totals', async () => {
+  const path = '/admin/debts';
+  const input = {name:'محمد',reason:'صيانة مصعد خاصة',amount:500,date:'2026-01-01',request_id:randomUUID()};
+  for (const [actor, code] of [['guest',401],[finance,403],[service,403],[water,403],['editor',403]]) {
+    await request(actor,path,undefined,code);
+    await request(actor,path,input,code);
+    await request(actor,path+'/1/deductions',{},code);
+  }
+  const before = await request(admin,'/admin/summary');
+  const families = await request(admin,root + service + '/families');
+  const sheets = await request(admin,root + water + '/periods');
+  for (const invalid of [{name:' '},{reason:''},{amount:-1},{amount:0},{amount:0.001},{date:'2026-02-29'}])
+    await request(admin,path,{...input,...invalid},400);
+  const {id} = await request(admin,path,input,201);
+  assert.equal((await request(admin,path,input,201)).id,id);
+  await request(admin,path,{...input,amount:501},409);
+  const use = path+'/'+id+'/deductions';
+  const first = {category:'services',reason:'خدمات كانون الثاني',amount:50,date:'2026-01-15',
+    request_id:randomUUID(),expected_remaining:'500.00'};
+  for (const invalid of [{date:'2025-12-31'},{amount:501},{amount:0},{category:'other'}])
+    await request(admin,use,{...first,...invalid},400);
+  const a = await request(admin,use,first,201);
+  assert.equal((await request(admin,use,first,201)).id,a.id);
+  await request(admin,use,{...first,category:'water'},409);
+  const list = async () => (await request(admin,path)).debts;
+  const [account] = await list();
+  assert.equal(account.remaining,'450.00');
+  assert.equal(account.deductions.length,1);
+  assert.equal(account.deductions[0].deducted_on,'2026-01-15');
+  const next = {...first,amount:300,category:'water',reason:'مياه الأسبوع',expected_remaining:'450.00'};
+  const saved = await Promise.all([1,2].map(async () => {
+    const result = await fetch(base + use,{method:'POST',headers:{cookie:sessions[admin],'content-type':'application/json'},
+      body:JSON.stringify({...next,request_id:randomUUID()})});
+    return result.status;
+  }));
+  assert.deepEqual(saved.sort(),[201,409]);
+  await request(admin,use,{...next,request_id:randomUUID(),expected_remaining:'150.00',amount:150},201);
+  const [done] = await list();
+  assert.deepEqual([done.amount,done.remaining,done.deductions.length],['500.00','0.00',3]);
+  assert.equal(done.deductions[0].category,'water');
+  assert.deepEqual(await request(admin,root + service + '/families'),families);
+  assert.deepEqual(await request(admin,root + water + '/periods'),sheets);
+  const after = await request(admin,'/admin/summary');
+  for (const key of ['balance','income','expense','count','buckets','monthly','movements','payers'])
+    assert.deepEqual(after[key],before[key]);
+  assert.ok(!JSON.stringify(await request(finance,'/admin/summary')).includes(input.reason));
+  assert.ok(!JSON.stringify(await request('guest','/public/'+before.token)).includes(input.reason));
 });

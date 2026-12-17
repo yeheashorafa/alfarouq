@@ -149,7 +149,10 @@ function init() {
           await require('./council').upgrade(q);
           await q.run('INSERT INTO schema_migrations(version) VALUES(7)');
         }
-        if (debts) await q.run('INSERT INTO schema_migrations(version) VALUES(8)');
+        if (debts) {
+          await require('./rounding').upgrade(q);
+          await q.run('INSERT INTO schema_migrations(version) VALUES(8)');
+        }
         await connection.commit();
       } catch (err) {
         await connection.rollback();
@@ -166,7 +169,8 @@ async function verifySchema() {
   if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [8]))) {
     throw new Error('Required building migration missing');
   }
-  await get('SELECT chargeable FROM building_charges LIMIT 1');
+  await get('SELECT chargeable,rounding_delta FROM building_charges LIMIT 1');
+  await get('SELECT applied_amount FROM building_payments LIMIT 1');
   await get('SELECT unit FROM building_periods LIMIT 1');
   await get('SELECT allocation FROM building_payments LIMIT 1');
   const keys = await get('SELECT COUNT(DISTINCT account_code) n FROM payers');

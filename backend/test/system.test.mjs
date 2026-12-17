@@ -101,19 +101,27 @@ test(
         note:'استلام منفصل من المسؤول',request_id:randomUUID()};
       await req('admin/transactions',manual);
       const post = await req('admin/news',{title:'اختبار الحفظ',body:'خبر بعد الاستعادة',kind:'news',request_id:randomUUID()});
+      const debt = await req('admin/debts',{name:'محمد',reason:'صيانة',date:'2026-12-01',amount:500,request_id:randomUUID()});
+      await req('admin/debts/'+debt.id+'/deductions',{
+        category:'services',date:'2026-12-02',amount:50,expected_remaining:'500.00',request_id:randomUUID()
+      });
       await req('building/services/finish-trial',{confirm:true,department:'services'});
       const verify = async (checkNews=true) => {
         assert.equal((await req('building/services/periods')).trial,false);
         assert.equal((await req('building/water_internal/periods')).trial,true);
         await req(path, body); // client retry after a service restart
         const s = await req('building/services/families/' + f.id + '/statement');
-        assert.equal(s.remaining, '10.10');
+        assert.equal(s.remaining, '10.00');
+        assert.equal(s.paid, '61.00');
         assert.equal(s.payments.length, 1);
         const funds = await req('building/services/transfers');
         assert.equal(funds.collected,60.5);
         assert.equal(funds.accepted,0);
         await req('admin/transactions',manual);
         if (checkNews) {
+          const [record] = (await req('admin/debts')).debts;
+          assert.equal(record.remaining,'450.00');
+          assert.equal(record.deductions[0].category,'services');
           const published = (await req('news')).items;
           assert.equal(published.length,1);
           assert.equal(published[0].id,post.id);
@@ -154,14 +162,15 @@ test(
       const prior = await createTestDatabase();
       const legacy = join(dir, 'before-v5.json');
       try {
-        const { settlementTables,councilTables } = require('../src/schema');
+        const { settlementTables,councilTables,debtTables } = require('../src/schema');
         const data = Object.fromEntries(
-          Object.entries(snapshot.data).filter(([key]) => ![...settlementTables,...councilTables].includes(key))
+          Object.entries(snapshot.data).filter(([key]) => ![...settlementTables,...councilTables,...debtTables].includes(key))
         );
         data.schema_migrations = data.schema_migrations.filter((r) => r.version <= 4);
         for (const row of data.payers) delete row.account_code;
         for (const row of data.building_periods) delete row.unit;
-        for (const row of data.building_payments) delete row.allocation;
+        for (const row of data.building_payments) { delete row.allocation; delete row.applied_amount; }
+        for (const row of data.building_charges) { delete row.chargeable; delete row.rounding_delta; }
         assert.equal(Object.keys(data).length, 14);
         await writeFile(
           legacy,
@@ -177,11 +186,11 @@ test(
         await login();
         await verify(false);
         const upgraded = await req('admin/backup');
-        assert.equal(Object.keys(upgraded.data).length, 22);
-        assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments.map(r => ({...r, allocation:'oldest'})));
+        assert.equal(Object.keys(upgraded.data).length, 24);
+        assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments.map(r => ({...r, allocation:'oldest', applied_amount:'61.00'})));
         assert.deepEqual(upgraded.data.transactions, snapshot.data.transactions);
         console.log(
-          'Verified legacy 14-table JSON upgrade to 22 tables without overwriting the income or payment'
+          'Verified legacy 14-table JSON upgrade to 24 tables without overwriting the income or payment'
         );
       } finally {
         if (stop) {
@@ -192,7 +201,7 @@ test(
         await unlink(legacy).catch(() => {});
       }
       console.log(
-        'Cold restart + CLI JSON + separate DB restart: paid 60.50, open 10.10, independent manual receipt 45.50'
+        'Cold restart + CLI JSON + separate DB restart: receipt 60.50, credited 61, open 10, independent manual receipt 45.50'
       );
     } finally {
       if (stop) await stop();
@@ -229,8 +238,20 @@ test('version 6 upgrade repairs inverted water assignments once without moving b
     await sql.query("INSERT INTO transactions(type,amount,date,payer_id,category,note) VALUES ('income',951.25,'2026-01-05',10,'كهرباء','تفصيل قديم')");
     await sql.query("INSERT INTO building_families(name,location,reference_code) VALUES('اسم قديم','internal','X01')");
     await sql.query("INSERT INTO building_subscriptions(family_id,department,initial_reading,opening_due) VALUES (1,'water_internal',24.125,3.75)");
+    await sql.query("INSERT INTO building_periods(department,starts,ends,rate,status) VALUES ('water_internal','2026-01-01','2026-01-08',1,'closed'),('water_internal','2026-01-08','2026-01-15',1,'open')");
+    await sql.query("INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount) VALUES (1,1,'اسم قديم',24.125,30.625,6.50),(2,1,'اسم قديم',30.625,37.115,6.49)");
+    await sql.query("INSERT INTO building_payments(charge_id,amount,allocation,request_id,created_by) VALUES (1,6.50,'current',?,1),(2,3.75,'oldest',?,1)",
+      [randomUUID(),randomUUID()]);
     await Promise.all([1,2].map(()=>run(process.execPath,['scripts/migrate.js'],{env})));
     const read = async query => (await sql.query(query))[0];
+    const {ledger, cash} = require('../src/ledger');
+    const q = {all:async (query,args)=>(await sql.execute(query,args))[0],
+      get:async (query,args)=>(await sql.execute(query,args))[0][0]};
+    const migrated = await ledger(q,'water_internal');
+    assert.deepEqual(migrated.map(r=>[r.amount,r.paid,r.current_remaining,r.previous_remaining]),
+      [['7.00','7.00','0.00','4.00'],['6.00','4.00','6.00','0.00']]);
+    assert.equal((await cash(q,'water_internal')).collected,10.25);
+    assert.deepEqual((await read('SELECT amount FROM building_payments ORDER BY id')).map(r=>r.amount),['6.50','3.75']);
     assert.deepEqual((await read('SELECT payer_id FROM building_departments ORDER BY code')).map(r=>r.payer_id),[12,10,11]);
     assert.deepEqual((await read('SELECT role,session_version FROM users ORDER BY id')).map(u=>[u.role,u.session_version]),
       [['admin',0],['water_external',1],['water_internal',1],['water_internal',0]]);

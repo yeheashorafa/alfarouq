@@ -34,6 +34,10 @@ async function debts(connection) {
   // Legacy rows keep NULL and use their original recorded fee as before.
   const [fields] = await connection.query("SHOW COLUMNS FROM building_charges LIKE 'chargeable'");
   if (!fields.length) await connection.query('ALTER TABLE building_charges ADD COLUMN chargeable TINYINT(1) NULL');
+  const [payments] = await connection.query("SHOW COLUMNS FROM building_payments LIKE 'applied_amount'");
+  if (!payments.length) await connection.query('ALTER TABLE building_payments ADD COLUMN applied_amount DECIMAL(14,2) NULL');
+  const [adjustments] = await connection.query("SHOW COLUMNS FROM building_charges LIKE 'rounding_delta'");
+  if (!adjustments.length) await connection.query('ALTER TABLE building_charges ADD COLUMN rounding_delta DECIMAL(14,2) NOT NULL DEFAULT 0');
 }
 
 async function sqlFile(connection, name) {

@@ -121,11 +121,11 @@ export default function BuildingFamilies({ department: d, families, admin, manag
                         {statement.rows.map((r) => (
                           <tr key={r.id}>
                             <td data-label="الفترة">{fmtDate(r.starts)}</td>
-                            <td data-label="السابق">{r.previous_due}</td>
-                            <td data-label="الحالي">{r.amount}</td>
-                            <td data-label="التسوية">{r.adjustment}</td>
-                            <td data-label="المدفوع">{r.paid}</td>
-                            <td data-label="المتبقي">{r.remaining}</td>
+                            <td data-label="السابق">{money(Number(r.previous_due))}</td>
+                            <td data-label="الحالي">{money(Number(r.amount))}</td>
+                            <td data-label="التسوية">{money(Number(r.adjustment))}</td>
+                            <td data-label="المدفوع">{money(Number(r.paid))}</td>
+                            <td data-label="المتبقي">{money(Number(r.remaining))}</td>
                           </tr>
                         ))}
                       </tbody>

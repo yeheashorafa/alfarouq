@@ -516,10 +516,12 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         (b.expected_previous !== undefined && b.expected_previous !== row.previous_remaining)
       )
         fail(409, 'تغيّر المستحق، حدّث الكشف وراجع المبلغ');
-      if (cents(b.amount) > cents(row.remaining)) fail(400, 'الدفعة أكبر من إجمالي المستحق');
+      const applied = serviceAmount(b.amount);
+      if (!cents(applied)) fail(400,'الدفعة بعد التقريب أقل من شيكل.');
+      if (cents(b.amount) > cents(row.remaining) || cents(applied) > cents(row.remaining)) fail(400, 'الدفعة أكبر من إجمالي المستحق');
       const pay = await q.run(
-        'INSERT INTO building_payments(charge_id,amount,request_id,created_by,allocation) VALUES(?,?,?,?,?)',
-        [c.id, decimal(cents(b.amount)), b.request_id, req.user.id, allocation]
+        'INSERT INTO building_payments(charge_id,amount,request_id,created_by,allocation,applied_amount) VALUES(?,?,?,?,?,?)',
+        [c.id, decimal(cents(b.amount)), b.request_id, req.user.id, allocation, applied]
       );
       await verify(q, p.department, c.family_id);
       await log(
@@ -549,12 +551,12 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     await db.write(async q => {
       const { p, c } = await charge(q, req);
       const payments = await q.all(
-        `SELECT x.id,x.amount FROM building_payments x
+        `SELECT x.id,COALESCE(x.applied_amount,x.amount) AS amount FROM building_payments x
          LEFT JOIN building_payment_reversals r ON x.id=r.payment_id
          WHERE x.charge_id=? AND r.payment_id IS NULL ORDER BY x.id`, [c.id]
       );
       const paid = payments.reduce((total, x) => total + cents(x.amount), 0);
-      if (!paid || payments.at(-1).id !== Number(b.last_payment_id) || decimal(paid) !== b.expected_paid)
+      if (!payments.length || payments.at(-1).id !== Number(b.last_payment_id) || decimal(paid) !== b.expected_paid)
         fail(409, 'تغيّرت الدفعات. حدّث الكشف وراجع المبلغ.');
       if (await touchesHandover(q, p.department, payments[0].id))
         fail(409, 'المبلغ محجوز أو مسلّم للصندوق. لا يمكن إلغاء الدفعة.');

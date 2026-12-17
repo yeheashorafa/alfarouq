@@ -20,14 +20,19 @@ test('financial amount bounds and precision', () => {
   for (const v of [0, -1, Infinity, NaN, true, null, [], 1.234, '1e3', 1.000000001, 1e8]) assert.ok(!validAmount(v));
 });
 
-const { waterAmount, validReading, validPeriod, periodEnd, balances, allowed, uuid } = require('../src/accounting');
+const { serviceAmount, waterAmount, validReading, validPeriod, periodEnd, balances, allowed, uuid } = require('../src/accounting');
 const { workbook, readSheet } = require('../src/xlsx');
 const Zip = require('adm-zip');
-test('exact milli-unit pricing, half cents and decimal bounds', () => {
-  assert.equal(waterAmount('10.120', 10.125, '1.00'), '0.01');
-  assert.equal(waterAmount(1000.001, 1000.006, 2.99), '0.01');
+test('exact milli-unit pricing, single whole-shekel rounding and decimal bounds', () => {
+  assert.equal(waterAmount('10.120', 10.125, '1.00'), '0.00');
+  assert.equal(waterAmount(1000.001, 1000.006, 2.99), '0.00');
   assert.equal(waterAmount(2, 2, 5), '0.00');
-  assert.equal(waterAmount('14.025', 16.15, '3.00'), '6.38');
+  assert.equal(waterAmount('14.025', 16.15, '3.00'), '6.00');
+  assert.equal(waterAmount(0,6.499,1), '6.00');
+  assert.equal(waterAmount(0,6.500,1), '7.00');
+  assert.equal(waterAmount(1,2.5,2.33), '3.00');
+  assert.equal(serviceAmount('49.50'), '50.00');
+  assert.equal(serviceAmount('49.49'), '49.00');
   assert.throws(() => waterAmount(3, 2, 1), RangeError);
   assert.throws(() => waterAmount(0, 1e10, 1e7), RangeError);
   for (const v of [-1, '1', 1.0001, 1e11, NaN, Infinity]) assert.equal(validReading(v), false);

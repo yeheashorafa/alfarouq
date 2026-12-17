@@ -18,7 +18,8 @@ const validReading = (v) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e10 && Number(v.toFixed(3)) === v;
 const signedAmount = (v) => typeof v === 'number' && validAmount(Math.abs(v));
 // Round once, on the line total. Meter ticks and the tariff keep their original precision.
-const serviceAmount = rate => decimal(Math.floor((cents(rate) + 50) / 100) * 100);
+const whole = value => Math.sign(value) * Math.floor((Math.abs(value) + 50) / 100) * 100;
+const serviceAmount = rate => decimal(whole(cents(rate)));
 function waterAmount(previous, current, rate) {
   const delta = units(current) - units(previous);
   if (delta < 0) throw new RangeError('Reading decreased');
@@ -86,6 +87,7 @@ module.exports = {
   decimal,
   validReading,
   signedAmount,
+  whole,
   serviceAmount,
   waterAmount,
   periodEnd,
