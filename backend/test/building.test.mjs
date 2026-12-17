@@ -383,6 +383,10 @@ test('collections stay off the cash balance and old accepted receipts remain imm
     await reject(409,finance,'/api/admin/transactions/'+transaction.id+'/cancel',{reason:'إلغاء غير مسموح'});
     await reject(409,editor,'/api/admin/transactions/'+transaction.id,{...transaction,amount:1},'PATCH');
     assert.equal((await ok(d,'/'+d+'/transfers')).accepted,amount);
+    const path = '/' + d + '/period-removal/all';
+    const preview = await ok(admin,path);
+    assert.match(preview.blocked,/محجوز|مسلّم/);
+    await reject(409,admin,path,{confirm:true,version:preview.version},'DELETE');
   }
   const sections = (await ok(finance, '/finance')).sections;
   assert.equal(sections.length, 3);

@@ -1,5 +1,5 @@
 import type { Department } from './types';
-export type Period = { id: number; starts: string; ends: string; rate: string; unit: 'month'|'m3'|'kg'; status: 'open' | 'closed' };
+export type Period = { id: number; has_rows?: number; starts: string; ends: string; rate: string; unit: 'month'|'m3'|'kg'; status: 'open' | 'closed' };
 export type Person = { id: number; name: string; reference_code: string };
 export type Family = Person & { shared: boolean; has_closed: boolean; active: number; initial_reading: string; opening_due: string; remaining: string };
 export type Charge = {

@@ -1,5 +1,6 @@
 const { createHash } = require('node:crypto');
 const { labels } = require('./accounting');
+const { inTrial } = require('./collection-phase');
 const { statement, touchesHandover } = require('./ledger');
 
 // The confirmation must describe exactly the subscriptions and payments being removed.
@@ -14,7 +15,10 @@ async function removalPreview(q, id, scope, primary, user, fail) {
       if (d === primary) fail(404, 'العائلة غير موجودة في هذا القسم.');
       continue;
     }
-    snapshots.push([d, data]);
+    const trial = await inTrial(q, d);
+    snapshots.push([d, trial, data]);
+    if (!trial && data.rows.length)
+      blocked = 'بدأ العمل الفعلي. لا يمكن حذف عائلة لها كشف مسجّل. يمكنك إيقاف اشتراكها.';
     if (user.role !== 'admin' && data.rows.some(r => r.status === 'closed'))
       blocked = 'للعائلة كشف مغلق. الحذف متاح للمدير فقط.';
     // Statements list payments newest first. Reversed payments no longer fund a handover.

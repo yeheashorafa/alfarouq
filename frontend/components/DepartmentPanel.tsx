@@ -17,6 +17,7 @@ import {
   type Run,
 } from '@/lib/operations';
 import BuildingFamilies, { AddFamily, FamilyDialog, type FamilyAction } from './BuildingFamilies';
+import PeriodManagement from './PeriodManagement';
 import { ReportExports } from './ReportExports';
 import { PeriodPanel, PriceFields, SheetHeader, SheetStats } from './CollectionTable';
 import { CalendarDays, ArrowRight, Plus, RotateCw, Droplets, Building2, ChevronDown } from 'lucide-react';
@@ -26,6 +27,7 @@ type Bundle = {
   directory: Person[];
   periods: Period[];
   emptyPeriods: Period[];
+  trial: boolean;
   detail?: { period: Period; rows: Charge[] };
 };
 export type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
@@ -35,7 +37,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
     services = d === 'services',
     admin = user?.role === 'admin',
     manager = admin || user?.role === 'finance';
-  const [panel, setPanel] = useState<'sheet' | 'families'>('sheet'),
+  const [panel, setPanel] = useState<'sheet' | 'families' | 'periods'>('sheet'),
     [adding, setAdding] = useState(false),
     [data, setData] = useState<Bundle | null>(null),
     [busy, setBusy] = useState(false);
@@ -51,15 +53,15 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const url = base + '/' + d;
   const load = useCallback(async () => {
     const version = ++seq.current;
-    const [family, { periods, emptyPeriods = [] }] = await Promise.all([
+    const [family, { periods, emptyPeriods = [], trial = false }] = await Promise.all([
       api<{ families: Family[]; directory: Person[] }>(url + '/families'),
-      api<{ periods: Period[]; emptyPeriods?: Period[] }>(url + '/periods'),
+      api<{ periods: Period[]; emptyPeriods?: Period[]; trial?: boolean }>(url + '/periods'),
     ]);
     const id = periods.some((p) => p.id === selection.current) ? selection.current : periods[0]?.id;
     const detail = id ? await api<NonNullable<Bundle['detail']>>(base + '/period/' + id) : undefined;
     if (version === seq.current) {
       selection.current = id;
-      setData({ ...family, periods, emptyPeriods, detail });
+      setData({ ...family, periods, emptyPeriods, trial, detail });
     }
   }, [url]);
   useEffect(() => {
@@ -102,10 +104,12 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const detail = data?.detail,
     period = detail?.period,
     last = data?.periods[0];
+  const manageLabel = services ? 'إدارة الأشهر' : 'إدارة الأسابيع';
   const monthOrWeek = services ? 'الشهر' : 'الأسبوع';
   const go = (next: typeof panel) => {
     if (busy || !mayLeave()) return;
     setPanel(next);
+    if (next === 'periods') void run(async () => {}, '');
     setMsg('');
     setError('');
   };
@@ -176,7 +180,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       <div className="head top sheet-head">
         <h2>
           {services ? <Building2 aria-hidden /> : <Droplets aria-hidden />}
-          {panel === 'sheet' ? departmentLabels[d] : 'إدارة العائلات'}
+          {panel === 'sheet' ? departmentLabels[d] : panel === 'periods' ? manageLabel : 'إدارة العائلات'}
         </h2>
         {panel === 'sheet' ? (
           <div className="sheet-nav">
@@ -196,6 +200,9 @@ export default function DepartmentPanel({ department: d }: { department: Departm
               <div>
                 <button disabled={busy} onClick={() => go('families')}>
                   إدارة العائلات
+                </button>
+                <button disabled={busy || hasDraft} onClick={() => go('periods')}>
+                  {manageLabel}
                 </button>
               </div>
             </details>
@@ -222,6 +229,11 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       {!data && !error && <p role="status">جارٍ التحميل…</p>}
       {data && (
         <>
+          {panel === 'periods' && (
+            <PeriodManagement department={d} selected={period?.id} periods={data.periods}
+              emptyPeriods={data.emptyPeriods} run={run} busy={busy} error={error} admin={admin}
+              trial={data.trial} familyCount={data.families.length} />
+          )}
           {task && (
             <FamilyDialog {...task} department={d} admin={admin} manager={manager} run={run}
               busy={busy} error={error} close={() => setTask(null)}

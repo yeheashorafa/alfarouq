@@ -153,6 +153,93 @@ test('last review disappears without altering amounts, IDs, or cancelled history
   const shared = await request(null, '/public/' + after.token);
   assert.equal(shared.movements.find((m) => m.amount === 30).payer, 'أبو كريم الشرفا مياه');
 });
+const periodRemoval = (d, target = 'all') => root + d + '/period-removal/' + target;
+const erasePeriods = (path, preview, status = 200) =>
+  request(admin, path, {confirm:true, version:preview.version}, status, 'DELETE');
+
+test('only admins may preview or clear a section, with explicit fresh confirmation even on empty weeks', async () => {
+  const d = root + water;
+  const week = await request(water, d + '/periods', {starts:'2026-12-21', rate:23}, 201);
+  const path = periodRemoval(water, week.id);
+  const first = await request(admin, path);
+  assert.equal(first.trial, true);
+  assert.equal(first.rows, 0);
+  assert.equal((await request(water, d + '/periods')).trial, undefined);
+  for (const [role,status] of [['guest',401], ['editor',403], [water,403], [finance,403]]) {
+    await request(role, path, undefined, status);
+    await request(role, periodRemoval(water), {confirm:true, version:first.version}, status, 'DELETE');
+    await request(role, d + '/finish-trial', {confirm:true, department:water}, status);
+  }
+  await request(admin, periodRemoval(service, week.id), undefined, 404);
+  await request(admin, periodRemoval('invalid'), undefined, 400);
+  await request(admin, periodRemoval(water,'0'), undefined, 400);
+  await request(admin, path, {version:first.version}, 400, 'DELETE');
+  await request(admin, d + '/finish-trial', {confirm:true,department:service}, 400);
+  await request(admin, d + '/finish-trial', {department:water}, 400);
+  await request(water, root + 'period/' + week.id + '/status', {status:'closed'});
+  await erasePeriods(path, first, 409);
+  assert.equal((await request(admin, d + '/periods')).emptyPeriods[0].id, week.id);
+  const fresh = await request(admin, path);
+  await erasePeriods(periodRemoval(water), fresh, 409);
+  await erasePeriods(path, fresh);
+  assert.deepEqual((await request(admin,d + '/periods')).emptyPeriods, []);
+  await erasePeriods(path, fresh, 404);
+});
+
+test('single and bulk trial cleanup protect history, shared names and cash, and bind payment changes', async () => {
+  const w = root + water, s = root + service;
+  const balance = (await request(admin, '/admin/summary')).balance;
+  const f = await request(service, s + '/families', {name:'عائلة مشتركة للتنظيف'}, 201);
+  const month = await request(service, s + '/periods', {starts:'2026-11-01', rate:40}, 201);
+  await request(water, w + '/families', {family_id:f.id, initial_reading:1}, 201);
+  const first = await request(water, w + '/periods', {starts:'2026-11-26', rate:10}, 201);
+  const row = await lookup(water, f.id);
+  await patch(water, chargePath(row), {current_reading:3, note:'تجربة'});
+  await request(water, chargePath(row) + '/payment', {amount:5, request_id:randomUUID()});
+  await request(water, root + 'period/' + first.id + '/status', {status:'closed'});
+  const extra = await request(water, w + '/families', {name:'لآخر أسبوع فقط'}, 201);
+  const last = await request(water, w + '/periods', {starts:'2026-12-03', rate:10}, 201);
+  const older = periodRemoval(water, first.id);
+  const blocked = await request(admin, older);
+  assert.match(blocked.blocked, /كشف أحدث/);
+  await erasePeriods(older, blocked, 409);
+
+  const newer = periodRemoval(water, last.id);
+  const current = await lookup(water, extra.id);
+  await patch(water, chargePath(current), {current_reading:4, note:''});
+  await request(admin, chargePath(current) + '/adjustment', {amount:-2, reason:'تخفيض', request_id:randomUUID()});
+  const pay = () => request(water, chargePath(current) + '/payment', {amount:7, request_id:randomUUID()});
+  await pay();
+  await request(water, chargePath(current) + '/unpaid', paymentState(await lookup(water,extra.id)));
+  const stale = await request(admin, newer);
+  await pay();
+  await erasePeriods(newer, stale, 409);
+  const next = await request(admin, newer);
+  assert.deepEqual([next.rows,next.readings,next.paid,next.payments,next.reversals,next.adjustments],
+    [2,1,'7.00',1,1,1]);
+  assert.deepEqual([next.families,next.kept], [1,1]);
+  await erasePeriods(newer, next);
+  assert.equal(await db.get('SELECT id FROM building_families WHERE id=?',[extra.id]), undefined);
+  assert.equal((await period(admin, first.id)).rows[0].paid, '5.00');
+  assert.equal((await request(water,w + '/transfers')).collected, 5);
+
+  const idle = await request(water,w + '/families',{name:'بلا كشف'},201);
+  const all = periodRemoval(water);
+  const preview = await request(admin, all);
+  assert.deepEqual([preview.families,preview.shared,preview.count,preview.readings], [2,1,1,1]);
+  await erasePeriods(all, preview);
+  assert.equal(await db.get('SELECT id FROM building_families WHERE id=?',[idle.id]), undefined);
+  assert.deepEqual((await request(admin,w + '/families')).families, []);
+  assert.deepEqual((await request(admin,w + '/periods')).periods, []);
+  assert.equal((await request(water,w + '/transfers')).collected, 0);
+  assert.equal((await period(service,month.id)).rows[0].family_id, f.id);
+  const m = periodRemoval(service,month.id);
+  await erasePeriods(m, await request(admin,m));
+  assert.equal(await db.get('SELECT id FROM building_families WHERE id=?',[f.id]), undefined);
+  assert.equal((await request(admin,'/admin/summary')).balance, balance);
+  assert.ok(await db.get("SELECT id FROM audit_log WHERE action='building_period' AND details LIKE 'حذف %'"));
+});
+
 test('one service price, explicit current-only, reversal, conflicts and carry at a new rate', async () => {
   const url = root + service;
   const a = await request(service, url + '/families', { name: 'الأسرة الأولى', opening_due: 25 }, 201);
@@ -379,6 +466,10 @@ test('a handover prevents removing its cash by either action, including through 
   const preview=await request(admin,path+'/removal?scope=all');
   assert.match(preview.blocked,/محجوز/);
   await request(admin,path+'?scope=all',{name,reference_code:'',version:preview.version,confirm:true},409,'DELETE');
+  const removal = periodRemoval(water,c.period_id);
+  const pending = await request(admin,removal);
+  assert.match(pending.blocked,/محجوز/);
+  await erasePeriods(removal,pending,409);
   assert.equal((await lookup(water,id)).paid,'12.00');
 });
 
@@ -629,4 +720,39 @@ test('recheck a disabled user when a named movement is posted after the delete p
   assert.equal((await user()).can_delete,false);
   await request(admin,path,{username,confirm:true},409,'DELETE');
   assert.equal((await user()).active,0);
+});
+
+test('going live is independent, irreversible, invalidates previews and protects even unpaid family rows', async () => {
+  const d = 'water_external', url = root + d;
+  const all = periodRemoval(d);
+  await erasePeriods(all, await request(admin,all));
+  const blank = await request(admin, url + '/periods', {starts:'2026-12-21',rate:15}, 201);
+  await request(admin, root + 'period/' + blank.id + '/status', {status:'closed'});
+  const f = await request(admin, url + '/families', {name:'قراءة فعلية'}, 201);
+  const sheet = await request(admin, url + '/periods', {starts:'2026-11-26',rate:15}, 201);
+  const path = periodRemoval(d, sheet.id);
+  const trial = await request(admin, path);
+  assert.equal(trial.blocked, '');
+  const live = () => request(admin, url + '/periods');
+  const start = {confirm:true,department:d};
+  await request(admin, url + '/finish-trial', start);
+  await request(admin, url + '/finish-trial', start, 409);
+  assert.equal((await live()).trial,false);
+  assert.equal((await request(admin,root + service + '/periods')).trial,true);
+  assert.equal((await request(admin,root + water + '/periods')).trial,true);
+  await erasePeriods(path,trial,409);
+  for (const target of [path,all]) {
+    const info = await request(admin,target);
+    assert.match(info.blocked,/الفارغة/);
+    await erasePeriods(target,info,409);
+  }
+  const family = url + '/families/' + f.id;
+  const info = await request(admin,family + '/removal?scope=all');
+  assert.match(info.blocked,/العمل الفعلي/);
+  await request(admin,family + '?scope=all',{confirm:true,name:'قراءة فعلية',reference_code:'',version:info.version},409,'DELETE');
+  const empty = periodRemoval(d,blank.id);
+  await erasePeriods(empty,await request(admin,empty));
+  assert.equal((await live()).emptyPeriods.length,0);
+  assert.equal((await period(admin,sheet.id)).rows[0].family_id,f.id);
+  assert.equal((await live()).trial,false);
 });

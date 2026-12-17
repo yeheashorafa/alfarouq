@@ -143,3 +143,22 @@
 .empty-periods summary{padding-block:10px;cursor:pointer;color:var(--text)}
 .empty-periods p{margin:0}
 .empty-periods ul{max-height:10rem;overflow:auto;padding-inline-start:20px}
+
+.period-admin,.admin-actions,.mode-info{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+.period-admin{max-width:760px}
+.period-admin :is(h3,p){margin:0}
+.period-admin label{min-width:0}
+.period-admin select{display:block;width:100%;max-width:100%;margin-top:6px}
+.admin-actions{border-block-start:1px solid var(--line);padding-top:16px}
+.admin-actions .actions{flex-wrap:wrap}
+.admin-actions .actions:empty{display:none}
+.mode-info{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:16px;gap:8px}
+.mode-info .btn{justify-self:start}
+.period-confirm[open]{display:grid;gap:14px;width:min(460px,94vw);grid-template-columns:minmax(0,1fr)}
+.period-totals{margin:0;display:grid;gap:6px;background:var(--bg);padding:12px;border-radius:10px}
+.period-totals div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.period-totals dd{margin:0;font-weight:700}
+@media(max-width:520px){
+  .admin-actions .actions>.btn,.mode-info .btn{width:100%;justify-content:center}
+  .period-admin select{font-size:14px}
+}

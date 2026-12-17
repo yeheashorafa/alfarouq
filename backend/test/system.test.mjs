@@ -101,7 +101,10 @@ test(
         note:'استلام منفصل من المسؤول',request_id:randomUUID()};
       await req('admin/transactions',manual);
       const post = await req('admin/news',{title:'اختبار الحفظ',body:'خبر بعد الاستعادة',kind:'news',request_id:randomUUID()});
+      await req('building/services/finish-trial',{confirm:true,department:'services'});
       const verify = async (checkNews=true) => {
+        assert.equal((await req('building/services/periods')).trial,false);
+        assert.equal((await req('building/water_internal/periods')).trial,true);
         await req(path, body); // client retry after a service restart
         const s = await req('building/services/families/' + f.id + '/statement');
         assert.equal(s.remaining, '10.10');
