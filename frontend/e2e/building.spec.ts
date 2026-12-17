@@ -906,7 +906,7 @@ test('admin previews, cancels and confirms a deduction undo and a whole debt rem
   await remove.click();
   await create(history,{...fee,category:'water',amount:250,expected_remaining:'250.00'});
   await button(page,'تأكيد حذف المديونية').click();
-  await expect(page.getByRole('alert')).toContainText('تغيّر سجل الخصومات');
+  await expect(page.locator('.debt-page').getByRole('alert')).toContainText('تغيّر سجل الخصومات');
   await expect(card).toContainText('مسدّدة');
   await page.getByLabel('حالة الرصيد').selectOption('settled');
   await card.locator('summary').click();
@@ -921,9 +921,9 @@ test('admin previews, cancels and confirms a deduction undo and a whole debt rem
   await expect(dialog).toContainText('تجربة التراجع');
   await expect(dialog).toContainText('وكل خصوماته (1)');
   await button(page,'تأكيد حذف المديونية').click();
-  await expect(page.getByRole('status')).toContainText('تم حذف مديونية');
+  await expect(page.locator('.debt-page').getByRole('status')).toContainText('تم حذف مديونية');
   await expect(card).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel('حالة الرصيد')).toBeVisible();
+  await expect(button(page,'إضافة مديونية')).toBeEnabled();
   await expect(card).toHaveCount(0);
 });
