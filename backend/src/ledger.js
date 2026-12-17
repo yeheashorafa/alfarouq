@@ -1,5 +1,18 @@
 const { balances, cents, decimal } = require('./accounting');
 
+// A closed sheet with no family rows has no readings, charges or payments.
+// An open sheet always counts, even before the first family has been added.
+async function listPeriods(q, department) {
+  return q.all(
+    `SELECT p.id,p.department,p.starts,p.ends,p.rate,p.unit,p.status,
+      (p.status='closed' AND NOT EXISTS(
+        SELECT 1 FROM building_charges c WHERE c.period_id=p.id
+      )) AS empty_closed
+     FROM building_periods p WHERE p.department=? ORDER BY p.starts DESC`,
+    [department]
+  );
+}
+
 // A single chronological query also retains charges from suspended subscriptions.
 async function ledger(q, department, familyId = null) {
   const rows = await q.all(
@@ -115,4 +128,4 @@ async function statement(q, d, id) {
     adjustment: sum('adjustment'),
   };
 }
-module.exports = { ledger, families, cash, statement, touchesHandover };
+module.exports = { listPeriods, ledger, families, cash, statement, touchesHandover };

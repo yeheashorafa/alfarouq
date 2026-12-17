@@ -1,6 +1,6 @@
 const { normalize, sharedPayer } = require('./payer-accounts');
 const { departments, labels } = require('./accounting');
-const { ledger, families } = require('./ledger');
+const { listPeriods, ledger, families } = require('./ledger');
 const { validId } = require('./validation');
 const officials = {
   water_external: ['أبو آدم الحلاق', 'مياه خارجي'],
@@ -77,8 +77,9 @@ function register({ app, route, db, getS, HttpError }) {
           category:['خدمات','مياه'].includes(r.category) ? r.category : 'غير مصنّف',source:'حركة يدوية',
         })) };
       }
-      const periods = await q.all(
-        'SELECT id,starts,ends,rate,unit FROM building_periods WHERE department=? ORDER BY starts DESC',[d]);
+      const periods = (await listPeriods(q, d))
+        .filter(p => !p.empty_closed)
+        .map(({id,starts,ends,rate,unit}) => ({id,starts,ends,rate,unit}));
       const selected = req.query.period;
       const period = selected === undefined ? periods[0] :
         validId(selected) && periods.find(p => p.id === Number(selected));

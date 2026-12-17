@@ -25,6 +25,7 @@ type Bundle = {
   families: Family[];
   directory: Person[];
   periods: Period[];
+  emptyPeriods: Period[];
   detail?: { period: Period; rows: Charge[] };
 };
 export type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
@@ -50,15 +51,15 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const url = base + '/' + d;
   const load = useCallback(async () => {
     const version = ++seq.current;
-    const [family, { periods }] = await Promise.all([
+    const [family, { periods, emptyPeriods = [] }] = await Promise.all([
       api<{ families: Family[]; directory: Person[] }>(url + '/families'),
-      api<{ periods: Period[] }>(url + '/periods'),
+      api<{ periods: Period[]; emptyPeriods?: Period[] }>(url + '/periods'),
     ]);
     const id = periods.some((p) => p.id === selection.current) ? selection.current : periods[0]?.id;
     const detail = id ? await api<NonNullable<Bundle['detail']>>(base + '/period/' + id) : undefined;
     if (version === seq.current) {
       selection.current = id;
-      setData({ ...family, periods, detail });
+      setData({ ...family, periods, emptyPeriods, detail });
     }
   }, [url]);
   useEffect(() => {
@@ -245,6 +246,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   key={'new-' + (last?.id || 0)}
                   services={services}
                   last={last}
+                  emptyPeriods={data.emptyPeriods}
                   busy={busy || hasDraft}
                   families={data.families}
                   familyActions={familyActions}
@@ -320,6 +322,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
 function NewPeriod({
   services,
   last,
+  emptyPeriods,
   busy,
   families,
   familyActions,
@@ -328,6 +331,7 @@ function NewPeriod({
 }: {
   services: boolean;
   last?: Period;
+  emptyPeriods: Period[];
   busy: boolean;
   families: Family[];
   familyActions: (id: number) => React.ReactNode;
@@ -341,8 +345,10 @@ function NewPeriod({
   const maxPast = services ? shiftDate(today().slice(0, 7) + '-01', -1) : shiftDate(today(), -7);
   const min = last ? initial : '1000-01-01';
   const formatInput = (date: string) => services ? date.slice(0, 7) : date;
-  const [rate, setRate] = useState(last?.rate ?? (services ? '50' : ''));
-  const [unit, setUnit] = useState<Period['unit']>(last?.unit ?? (services ? 'month' : 'm3'));
+  const priceSource = last ?? emptyPeriods[0];
+  const [rate, setRate] = useState(priceSource?.rate ?? (services ? '50' : ''));
+  const [unit, setUnit] = useState<Period['unit']>(priceSource?.unit ?? (services ? 'month' : 'm3'));
+  const matching = emptyPeriods.find(p => p.starts === start);
   const valid = /^[1-9]\d{3}-\d\d-\d\d$/.test(start) && start >= min && (!past || start <= maxPast);
   const end = valid ? endDate(start, services) : '';
   const included = families.filter((f) => f.active || Number(f.remaining) > 0);
@@ -368,7 +374,10 @@ function NewPeriod({
           className="sheet-bar"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!busy && valid) void submit({ starts: start, ends: end, rate: Number(rate), unit, past });
+            if (busy || !valid) return;
+            if (matching && !confirm('يوجد كشف فارغ يبدأ في ' + fmtDate(start) +
+              '. هل تريد استخدامه للعائلات الحالية بالسعر المحدد؟')) return;
+            void submit({ starts: start, ends: end, rate: Number(rate), unit, past, reuse_empty_id: matching?.id });
           }}
         >
           <label className="sheet-date">
@@ -377,7 +386,7 @@ function NewPeriod({
               className="input"
               lang="en-GB"
               type={services ? 'month' : 'date'}
-              min={formatInput(min)}
+              min={last ? formatInput(min) : undefined}
               max={past ? formatInput(maxPast) : undefined}
               value={formatInput(start)}
               required
@@ -393,9 +402,22 @@ function NewPeriod({
         </form>
         <p className="period-range" aria-live="polite">
           {end ? <>{services ? 'شهر كامل' : 'أسبوع واحد'} من <bdi>{fmtDate(start)}</bdi> إلى <bdi>{fmtDate(end)}</bdi></>
-            : start && start < min ? <>أول تاريخ متاح هو <bdi>{fmtDate(min)}</bdi></>
+            : last && start && start < min ? <>آخر كشف فيه عائلات ينتهي في <bdi>{fmtDate(last.ends)}</bdi>. اختر تاريخًا من <bdi>{fmtDate(min)}</bdi> فصاعدًا.</>
             : services ? 'اختر شهرًا كاملًا انتهى بالفعل.' : 'اختر بداية أسبوع انتهى بالفعل. نحسب النهاية تلقائيًا بعد ٧ أيام.'}
         </p>
+        {emptyPeriods.length > 0 && (
+          <details className="empty-periods">
+            <summary>كشوف فارغة محفوظة ({emptyPeriods.length})</summary>
+            <p>هذه الكشوف لا تحتوي على عائلات ولا تمنعك من اختيار تاريخ أقدم.</p>
+            <ul>
+              {emptyPeriods.map(p => (
+                <li key={p.id}>
+                  <bdi>{fmtDate(p.starts)}</bdi> – <bdi>{fmtDate(p.ends)}</bdi> · <bdi>{p.rate} ₪</bdi>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {!last && (
           <>
             <table
