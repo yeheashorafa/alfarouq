@@ -242,6 +242,13 @@ test('version 6 upgrade repairs inverted water assignments once without moving b
     await sql.query("INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount) VALUES (1,1,'اسم قديم',24.125,30.625,6.50),(2,1,'اسم قديم',30.625,37.115,6.49)");
     await sql.query("INSERT INTO building_payments(charge_id,amount,allocation,request_id,created_by) VALUES (1,6.50,'current',?,1),(2,3.75,'oldest',?,1)",
       [randomUUID(),randomUUID()]);
+    // Two 0.50 components and a 1.00 waiver must still net to zero.
+    await sql.query("INSERT INTO building_families(name,location,reference_code) VALUES('عائلة الإعفاء','external','X02')");
+    await sql.query("INSERT INTO building_subscriptions(family_id,department,opening_due) VALUES (2,'water_external',0.50)");
+    await sql.query("INSERT INTO building_periods(department,starts,ends,rate,status) VALUES ('water_external','2026-01-01','2026-01-08',1,'closed'),('water_external','2026-01-08','2026-01-15',1,'closed')");
+    await sql.query("INSERT INTO building_charges(period_id,family_id,family_name,previous_reading,current_reading,amount) VALUES (3,2,'عائلة الإعفاء',0,0.5,0.50),(4,2,'عائلة الإعفاء',0.5,7,6.50)");
+    await sql.query("INSERT INTO building_adjustments(charge_id,amount,reason,request_id,created_by) VALUES (3,-1,'إعفاء',?,1)",[randomUUID()]);
+    await sql.query("INSERT INTO building_payments(charge_id,amount,request_id,created_by) VALUES (4,3.5,?,1),(4,3,?,1)",[randomUUID(),randomUUID()]);
     await Promise.all([1,2].map(()=>run(process.execPath,['scripts/migrate.js'],{env})));
     const read = async query => (await sql.query(query))[0];
     const {ledger, cash} = require('../src/ledger');
@@ -251,13 +258,17 @@ test('version 6 upgrade repairs inverted water assignments once without moving b
     assert.deepEqual(migrated.map(r=>[r.amount,r.paid,r.current_remaining,r.previous_remaining]),
       [['7.00','7.00','0.00','4.00'],['6.00','4.00','6.00','0.00']]);
     assert.equal((await cash(q,'water_internal')).collected,10.25);
-    assert.deepEqual((await read('SELECT amount FROM building_payments ORDER BY id')).map(r=>r.amount),['6.50','3.75']);
+    const [waived,paid] = await ledger(q,'water_external');
+    assert.equal(waived.remaining,'0.00');
+    assert.deepEqual([paid.amount,paid.paid,paid.remaining,paid.payment_status],['7.00','7.00','0.00','paid']);
+    assert.equal((await cash(q,'water_external')).collected,6.5);
+    assert.deepEqual((await read('SELECT amount FROM building_payments ORDER BY id')).map(r=>r.amount),['6.50','3.75','3.50','3.00']);
     assert.deepEqual((await read('SELECT payer_id FROM building_departments ORDER BY code')).map(r=>r.payer_id),[12,10,11]);
     assert.deepEqual((await read('SELECT role,session_version FROM users ORDER BY id')).map(u=>[u.role,u.session_version]),
       [['admin',0],['water_external',1],['water_internal',1],['water_internal',0]]);
     assert.deepEqual(await read('SELECT amount,payer_id,category,note,original_category FROM transactions t JOIN transaction_origins o ON o.transaction_id=t.id'),
       [{amount:'951.25',payer_id:10,category:'كهرباء',note:'تفصيل قديم',original_category:'كهرباء'}]);
-    assert.deepEqual(await read('SELECT department,reference_code,initial_reading,opening_due FROM building_families f JOIN building_subscriptions s ON s.family_id=f.id'),
+    assert.deepEqual(await read('SELECT department,reference_code,initial_reading,opening_due FROM building_families f JOIN building_subscriptions s ON s.family_id=f.id WHERE f.id=1'),
       [{department:'water_internal',reference_code:'X01',initial_reading:'24.125',opening_due:'3.75'}]);
   } finally {
     if (sql) await sql.end();

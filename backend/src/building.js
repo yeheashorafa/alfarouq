@@ -113,7 +113,8 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       if (external && !noteOnly) {
         if (!validReading(b.previous_reading)) fail(400, 'أدخل القراءة السابقة لهذا الأسبوع.');
         previous = b.previous_reading;
-      } else if (b.previous_reading != null) {
+      } else if (b.previous_reading != null &&
+          !(external && noteOnly && previous !== null && b.previous_reading === Number(previous))) {
         fail(400, 'أدخل القراءتين معًا للمياه الخارجية فقط.');
       }
       const changed = !noteOnly && (current === null || c.current_reading === null ||

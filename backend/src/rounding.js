@@ -24,8 +24,8 @@ async function upgrade(q) {
       const prior = roll.get(r.family_id) ?? whole(cents(r.opening_due));
       const fee = whole(cents(r.amount));
       const adjustment = whole(cents(r.adjustment));
-      const due = Math.max(0,prior + fee + adjustment);
-      // A historic waiver can otherwise leave a negative balance after rounding.
+      // Independent rounding of a fee, debt and waiver must never reopen a fully waived bill.
+      const due = cents(r.total_due) === 0 ? 0 : Math.max(0,prior + fee + adjustment);
       const delta = due - (prior + fee + adjustment);
       if (delta) await q.run('UPDATE building_charges SET rounding_delta=? WHERE id=?',[decimal(delta),r.id]);
       const past = Math.max(0,prior + Math.min(0,adjustment + delta));
@@ -53,4 +53,4 @@ async function upgrade(q) {
     await ledger(q,department);
   }
 }
-module.exports = {upgrade,split};
+module.exports = {upgrade};
