@@ -729,6 +729,8 @@ function PayDialog({
 }: Pick<Props, 'busy' | 'post' | 'error'> & { row: Charge; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [partial, setPartial] = useState(false);
+  const [entered, setEntered] = useState('');
+  const payment = Number(entered);
   const [attempted, attempt] = useState(false);
   useEffect(() => {
     const el = ref.current!;
@@ -815,7 +817,7 @@ function PayDialog({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void pay('oldest', Number(new FormData(e.currentTarget).get('amount')));
+              void pay('oldest', payment);
             }}
           >
             <label>
@@ -824,6 +826,8 @@ function PayDialog({
                 className="input"
                 name="amount"
                 type="number"
+                value={entered}
+                onChange={event => setEntered(event.target.value)}
                 lang="en"
                 inputMode="decimal"
                 step=".01"
@@ -832,6 +836,9 @@ function PayDialog({
                 required
               />
             </label>
+            {payment > 0 && payment <= Math.min(1e7, due) && !Number.isInteger(payment) && (
+              <small role="status">سيظهر في الكشف {money(Math.ceil(payment))}، والمتبقي {money(due - Math.ceil(payment))}.</small>
+            )}
             {prior > 0 && <small className="muted">يُخصم هذا المبلغ من الدين الأقدم أولًا.</small>}
             <button className="btn gold" disabled={busy}>
               تسجيل دفعة

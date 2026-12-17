@@ -1,16 +1,14 @@
 const { departments, cents, whole, decimal, billAmount, balances } = require('./accounting');
 const { ledger, chargeRows } = require('./ledger');
 
-// Split an already rounded credit among its original receipts. Rounding the running
-// totals avoids turning two half-shekel instalments into two whole shekels.
+// Apply the same ceiling to each receipt as the live payment endpoint. Cap
+// the credits at the bill and attach any legacy settlement difference to the last receipt.
 function split(receipts, target) {
-  let sum = 0, applied = 0;
+  let remaining = target;
   return receipts.map(({id,amount}, i) => {
-    sum += cents(amount);
-    const next = i === receipts.length - 1 ? target : Math.min(target,whole(sum));
-    const result = {id, amount:decimal(next - applied)};
-    applied = next;
-    return result;
+    const credit = i === receipts.length - 1 ? remaining : Math.min(remaining,whole(cents(amount)));
+    remaining -= credit;
+    return {id, amount:decimal(credit)};
   });
 }
 
@@ -27,6 +25,7 @@ function beforeCeiling(rows, fromNearest) {
 }
 
 const sum = receipts => receipts.reduce((total,x) => total + cents(x.amount),0);
+const roundedSum = receipts => receipts.reduce((total,x) => total + whole(cents(x.amount)),0);
 
 function credits(previous, past, current, payments) {
   const direct = payments.filter(p => p.allocation === 'current');
@@ -34,11 +33,13 @@ function credits(previous, past, current, payments) {
   const paidBefore = cents(previous.previous_paid);
   const pastPaidOff = paidBefore > 0 && !cents(previous.previous_remaining);
   const currentPaidOff = cents(previous.paid) > paidBefore && !cents(previous.current_remaining);
-  const pastCredit = pastPaidOff ? past : Math.min(past,whole(sum(other)));
-  const remainingReceipts = Math.max(0,whole(sum(payments)) - pastCredit);
+  const directTotal = roundedSum(direct);
+  const otherTotal = roundedSum(other);
+  const pastCredit = pastPaidOff ? past : Math.min(past,otherTotal);
+  const remainingReceipts = directTotal + Math.max(0,otherTotal - pastCredit);
   const currentCredit = currentPaidOff ? current :
-    Math.min(current,Math.max(whole(sum(direct)),remainingReceipts));
-  const directCredit = other.length ? Math.min(currentCredit,whole(sum(direct))) : currentCredit;
+    Math.min(current,Math.max(whole(cents(previous.paid) - paidBefore),remainingReceipts));
+  const directCredit = other.length ? Math.min(currentCredit,directTotal) : currentCredit;
   return [
     ...split(direct,directCredit),
     ...split(other,pastCredit + currentCredit - directCredit),
@@ -57,7 +58,7 @@ async function upgrade(q, {fromNearest}) {
       const fee = cents(billAmount(r));
       const adjustment = whole(cents(r.adjustment));
       // A positive fee previously rounded to zero is not a waiver.
-      const waived = !cents(old[i].total_due) && cents(old[i].adjustment) < 0;
+      const waived = !cents(old[i].total_due) && (cents(old[i].adjustment) < 0 || cents(r.adjustment) < 0);
       const due = waived ? 0 : Math.max(0,prior + fee + adjustment);
       const delta = due - (prior + fee + adjustment);
       if (delta !== cents(r.rounding_delta))

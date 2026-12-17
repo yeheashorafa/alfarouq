@@ -21,7 +21,7 @@ async function exportFile(page: Page, format: 'PDF' | 'Excel') {
   }
   return bytes;
 }
-async function partialPayment(page: Page, ref: string, amount: string) {
+async function partialPayment(page: Page, ref: string, amount: string, preview?: string) {
   const row = page.locator('.family-entry').filter({ hasText: ref });
   if (await row.getByText(/دين سابق/).count()) await row.locator('.pay-button').click();
   else {
@@ -31,6 +31,7 @@ async function partialPayment(page: Page, ref: string, amount: string) {
   }
   await button(page, 'دفع مبلغ آخر').click();
   await page.getByLabel('المبلغ المستلم').fill(amount);
+  if (preview) await expect(page.getByRole('dialog')).toContainText(preview);
   await button(page, 'تسجيل دفعة').click();
 }
 const ops = '/admin/building/';
@@ -325,7 +326,7 @@ for (const d of ['water_internal', 'water_external']) {
       await card.locator('.family-toggle').click();
     }
     await preview(page, d + '-mobile', '.sheet-page');
-    await partialPayment(page, ref, '2');
+    await partialPayment(page, ref, '1.01', 'سيظهر في الكشف 2 ₪، والمتبقي 5 ₪');
     await saved(page, 'تم تسجيل الدفعة');
     await checkWidths(page, d + ' partial payment');
     await accessibility(page);
