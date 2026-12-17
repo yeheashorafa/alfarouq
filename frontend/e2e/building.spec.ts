@@ -247,6 +247,8 @@ for (const d of ['water_internal', 'water_external']) {
   test(d + ' weekly workflow: authentication, usage, part payment and next meter', async ({ page }) => {
     test.setTimeout(100000);
     await login(page, d);
+    await page.goto('/admin/login');
+    await expect(page).toHaveURL(new RegExp(ops + d + '$'));
     // Reproduce the closed, zero-family 21–28 December sheet before entering November.
     await page.getByLabel('بداية الأسبوع').fill('2026-12-21');
     await page.getByLabel('سعر الكوب').fill('23');
@@ -311,13 +313,13 @@ for (const d of ['water_internal', 'water_external']) {
       await previous.fill('10.125');
     } else await expect(card.getByLabel('القراءة السابقة')).toHaveCount(0);
     await card.getByLabel('القراءة الحالية').fill('12.250');
-    await expect(card.locator('.row-amount')).toHaveText('6 ₪');
+    await expect(card.locator('.row-amount')).toHaveText('7 ₪');
     await expect(button(page, 'تصدير PDF')).toBeDisabled();
     await card.locator('.family-toggle').click();
     await card.getByLabel('ملاحظات').fill('تجربة القراءة');
     await card.getByRole('button', { name: 'حفظ التغييرات' }).click();
     await saved(page);
-    await expect(card).toContainText('6 ₪');
+    await expect(card).toContainText('7 ₪');
     await expect(card).toContainText('2.125');
     if ((await card.locator('.family-toggle').getAttribute('aria-expanded')) === 'true') {
       await card.locator('.family-toggle').click();
@@ -336,7 +338,7 @@ for (const d of ['water_internal', 'water_external']) {
     await page.getByLabel('بداية الأسبوع').fill('2026-12-03');
     await button(page, 'ابدأ الأسبوع').click();
     await saved(page, 'تم فتح الأسبوع');
-    await expect(card).toContainText('4 ₪');
+    await expect(card).toContainText('5 ₪');
     if (d === 'water_external') {
       await expect(card.getByLabel('القراءة السابقة')).toHaveValue('');
       await card.getByLabel('القراءة السابقة').fill('1.5');
@@ -354,7 +356,7 @@ for (const d of ['water_internal', 'water_external']) {
     expect(rows[5].values[5]).toBe(d === 'water_external' ? '2' : '');
     expect(rows[5].values).toHaveLength(6);
     await page.getByLabel('الفترة', { exact: true }).selectOption({ index: 1 });
-    await expect(card).toContainText('6 ₪');
+    await expect(card).toContainText('7 ₪');
     await exportFile(page, 'PDF');
     await page.goto('/admin/account');
     await expect(page.getByLabel('الحالية')).toBeVisible();

@@ -32,7 +32,7 @@ async function request(path, method = 'GET', body, cookie, origin) {
   if (cookie) headers.Cookie = cookie;
   if (origin) headers.Origin = origin;
   const response = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
+  return { status: response.status, data: await response.json(), setCookie: response.headers.get('set-cookie'), cookie: response.headers.get('set-cookie')?.split(';')[0] };
 }
 test('authentication, roles, financial lifecycle and negative cases', async () => {
   const health=await request('/api/health');
@@ -120,4 +120,50 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   assert.equal((await request('/api/auth/me','GET',undefined,editor.cookie)).status,401);
   assert.equal((await request('/api/auth/me','GET',undefined,changed.cookie)).status,200);
   assert.equal((await request('/api/auth/logout','POST',{},changed.cookie)).status,200);
+});
+
+test('remember me is optional, expires on the server and is revocable per device', async () => {
+  const login = (remember, username='test_admin') =>
+    request('/api/auth/login','POST',{username,password,remember});
+  const status = async cookie => (await request('/api/auth/me','GET',undefined,cookie)).status;
+  const persistent = res => {
+    assert.equal(res.status,200);
+    assert.ok(res.setCookie.includes('Max-Age=2592000'));
+    assert.ok(res.setCookie.includes('HttpOnly'));
+    assert.ok(res.setCookie.includes('SameSite=Lax'));
+  };
+  const normal = await login(false);
+  assert.equal(normal.status,200);
+  assert.ok(!/Max-Age|Expires/i.test(normal.setCookie));
+  assert.equal((await login('true')).status,400);
+  const first = await login(true), second = await login(true);
+  persistent(first);
+  persistent(second);
+  assert.ok(first.cookie !== second.cookie);
+  assert.equal(await status(first.cookie),200);
+  assert.equal((await request('/api/auth/logout','POST',{},first.cookie)).status,200);
+  assert.equal(await status(first.cookie),401);
+  assert.equal(await status(second.cookie),200);
+  await db.run('UPDATE remembered_sessions SET expires_at=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)');
+  assert.equal(await status(second.cookie),401);
+  assert.equal(await status(normal.cookie),200);
+
+  const username = 'qa_saved';
+  assert.equal((await request('/api/admin/users','POST',{
+    username,name:'حساب تجريبي',password,role:'water_internal'
+  },normal.cookie)).status,201);
+  const user = await login(true,username);
+  const update = active => request('/api/admin/users/'+user.data.user.id,'PATCH',{active},normal.cookie);
+  assert.equal((await update(false)).status,200);
+  assert.equal(await status(user.cookie),401);
+  assert.equal((await update(true)).status,200);
+  assert.equal(await status(user.cookie),401);
+  const here = await login(true,username), elsewhere = await login(true,username);
+  const rotated = await request('/api/auth/password','POST',{
+    current:password,next:randomBytes(24).toString('hex')
+  },here.cookie);
+  persistent(rotated);
+  assert.equal(await status(here.cookie),401);
+  assert.equal(await status(elsewhere.cookie),401);
+  assert.equal(await status(rotated.cookie),200);
 });
