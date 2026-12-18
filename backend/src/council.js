@@ -88,6 +88,9 @@ function register({ app, route, db, getS, HttpError }) {
       const entries = await ledger(q,d);
       const rows = entries.filter(r => r.period_id === period?.id).map(r => ({
         name:r.family_name,previous:r.previous_reading,reading:r.current_reading,usage:r.consumption,
+        ...(r.fills?.length > 1 ? {fills:r.fills.map(x => ({
+          previous:x.previous_reading,reading:x.current_reading,usage:x.consumption,amount:x.amount,
+        }))} : {}),
         amount:r.amount,previous_due:r.previous_due,adjustment:r.adjustment,paid:r.paid,
         remaining:r.remaining,current_remaining:r.current_remaining,
       }));

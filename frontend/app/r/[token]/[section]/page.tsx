@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import type { Movement } from '@/lib/types';
@@ -8,7 +8,7 @@ import { money,fmtDate,monthName } from '@/lib/format';
 import CouncilNav, { officials } from '@/components/CouncilNav';
 import PublicMovements from '@/components/PublicMovements';
 
-type Row = {name:string; previous:string|null; reading:string|null; usage:string|null; amount:string;
+type Row = {fills?: {previous:string;reading:string;usage:string;amount:string}[];name:string; previous:string|null; reading:string|null; usage:string|null; amount:string;
   previous_due:string; adjustment:string; paid:string; remaining:string;current_remaining:string};
 type Data = {periods:Period[];period:Period|null;rows:Row[];families:{name:string;active:boolean;remaining:string}[];movements:Movement[]};
 const cash = (n:string) => money(Number(n));
@@ -90,12 +90,21 @@ function Council({token,section}:{token:string;section:string}){
               </tr></thead><tbody>{shown.map((r,i)=>{
                 const missing=water && r.reading===null;
                 const state=missing?'بانتظار القراءة':Number(r.paid)>0?(Number(r.current_remaining)>0?'دفع جزئي':'دفع'):Number(r.remaining)>0?'لم يدفع':'لا مستحق';
-                return <tr key={i}><td data-label="اسم العائلة">{r.name}</td>
-                  {water&&<><td data-label="السابقة">{r.previous??'—'}</td><td data-label="القراءة">{r.reading??'—'}</td><td data-label="الاستهلاك">{r.usage??'—'}</td></>}
+                return <Fragment key={i}>
+                  {r.fills?.map((x,n) => <tr key={n} className="council-fill">
+                    <td data-label="اسم العائلة">{r.name} · تعبئة {n+1}</td>
+                    <td data-label="السابقة">{x.previous}</td><td data-label="القراءة">{x.reading}</td>
+                    <td data-label="الاستهلاك">{x.usage}</td>
+                    <td data-label="المبلغ"><bdi>{Number(x.amount).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:5})} ₪</bdi></td>
+                    <td colSpan={5} className="fill-space" />
+                  </tr>)}
+                  <tr className={r.fills?'fill-total':undefined}><td data-label="اسم العائلة">{r.fills?'مجموع ':''}{r.name}</td>
+                  {water&&<><td data-label="السابقة">{r.fills?'—':r.previous??'—'}</td><td data-label="القراءة">{r.fills?'—':r.reading??'—'}</td><td data-label="الاستهلاك">{r.usage??'—'}</td></>}
                   <td data-label="المبلغ">{missing?'—':cash(r.amount)}</td><td data-label="دين سابق">{cash(r.previous_due)}</td>
                   <td data-label="التعديل">{cash(r.adjustment)}</td><td data-label="المدفوع">{cash(r.paid)}</td>
                   <td data-label="المتبقي">{cash(r.remaining)}</td><td data-label="الحالة"><b className={state==='دفع'?'inc':state==='لم يدفع'?'exp':'muted'}>{state}</b></td>
-                </tr>;
+                  </tr>
+                </Fragment>;
               })}</tbody></table>{!shown.length && <p>لا توجد عائلات مطابقة.</p>}
             </section>
           </>}

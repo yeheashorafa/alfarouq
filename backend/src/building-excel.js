@@ -30,14 +30,19 @@ function report(rows) {
       'الحالة',
       'ملاحظات',
     ],
-    ...rows.map((c) => [
+    ...rows.flatMap((c) => [
+      ...(c.fills?.length > 1 ? c.fills.map((x,i) => [
+        c.starts,c.ends,c.family_name + ' · تعبئة ' + (i+1),Number(c.rate),
+        Number(x.previous_reading),Number(x.current_reading),Number(x.consumption),null,Number(x.amount),
+      ]) : []),
+      [
       c.starts,
       c.ends,
-      c.family_name,
+      c.fills?.length > 1 ? 'مجموع ' + c.family_name : c.family_name,
       Number(c.rate),
       ...[
-        c.previous_reading,
-        c.current_reading,
+        c.fills?.length > 1 ? null : c.previous_reading,
+        c.fills?.length > 1 ? null : c.current_reading,
         c.consumption,
         c.previous_due,
         c.amount,
@@ -48,6 +53,7 @@ function report(rows) {
       ].map((n) => (n === null ? null : Number(n))),
       c.department !== 'services' && c.current_reading === null ? 'بانتظار القراءة' : status[c.payment_status],
       c.note,
+      ],
     ]),
   ];
 }

@@ -367,7 +367,7 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
       if (value !== previous || note !== entry.note || (external && start !== oldStart)) {
         changes.current = {
           id: entry.id, current_reading: value, note,
-          ...(external ? { previous_reading: start } : {}),
+          ...(external ? { previous_reading: start, expected_fills: entry.fill_version } : {}),
           expected_reading: entry.current_reading, expected_note: entry.note,
           expected_previous: entry.previous_reading, expected_rate: period.rate,
         };
@@ -402,6 +402,9 @@ function EditFamily({ family: f, department, busy, run, close, manager, admin, p
       {locked && <small className="muted">أُغلق أول كشف. المدير فقط يقدر يعدّل قيم البداية.</small>}
       {entry && period && <>
         <strong>كشف {fmtDate(period.starts)}</strong>
+        {external && (entry.fills?.length ?? 0) > 1 && (
+          <small className="muted">هذه قراءتا التعبئة الأولى. لتعديل بقية التعبئات افتح جدول الأسبوع.</small>
+        )}
         {external && <label>القراءة السابقة
           <input className="input" name="previous" type="number" inputMode="decimal" min="0" step=".001"
             max="10000000000" defaultValue={entry.previous_reading ?? ''} required={entry.current_reading !== null}/>
