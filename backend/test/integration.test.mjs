@@ -167,3 +167,82 @@ test('remember me is optional, expires on the server and is revocable per device
   assert.equal(await status(elsewhere.cookie),401);
   assert.equal(await status(rotated.cookie),200);
 });
+
+test('independent external fills share one weekly payment, exact total, exports and debt carry', async () => {
+  const {cookie} = await request('/api/auth/login','POST',{username:'test_admin',password});
+  async function send(path, body, method=body?'POST':'GET', status=200) {
+    const res = await request('/api/'+path,method,body,cookie);
+    assert.equal(res.status,status,method+' '+path+' '+(res.data.error||''));
+    return res.data;
+  }
+  const before = await send('admin/summary');
+  const setup = async department => {
+    const scope = 'building/'+department;
+    const {id:family} = await send(scope+'/families',{name:'عائلة '+department},'POST',201);
+    const {id} = await send(scope+'/periods',{starts:'2026-02-01',rate:10},'POST',201);
+    const path = 'building/period/'+id;
+    const row = async () => (await send(path)).rows.find(r=>r.family_id===family);
+    return {path,row,id,scope,family,charge:path+'/charge/'+(await row()).id};
+  };
+  const {path,row,id,scope,family,charge} = await setup('water_external');
+  const pair = (previous_reading,current_reading) => ({previous_reading,current_reading});
+  const data = (r,extra_readings) => ({...pair(20,20.62),extra_readings,expected_fills:r.fill_version,note:'ملاحظة خاصة'});
+  const empty = await row();
+  for (const d of ['water_internal','services']) {
+    const other = await setup(d);
+    await send(other.charge,{current_reading:1,extra_readings:[pair(4,5)],note:''},'PATCH',400);
+    assert.equal((await other.row()).fills,undefined);
+  }
+  for (const bad of [pair(5,4),pair(-1,2),pair(0,1.0001),pair(0,null),{},null]) {
+    await send(charge,data(empty,[bad]),'PATCH',400);
+  }
+  const two = data(empty,[pair(1,1.31)]);
+  await send(charge,two,'PATCH');
+  await send(charge,two,'PATCH',409);
+  const first = await row();
+  assert.deepEqual([first.consumption,first.amount,first.remaining],['0.930','10.00','10.00']);
+  assert.deepEqual(first.fills.map(x=>Number(x.amount)),[6.2,3.1]);
+  const council = (await request('/api/public/'+before.token+'/council/water_external?period='+id)).data;
+  assert.equal(council.rows.length,1);
+  assert.equal(council.rows[0].fills.length,2);
+  assert.ok(!JSON.stringify(council).includes(two.note));
+  assert.ok(!JSON.stringify(council).includes('fill_version'));
+  const [report] = (await send('building/reports/collection?water_external='+id)).reports;
+  assert.deepEqual(report.rows.map(r=>r[5]),[6.2,3.1,10]);
+  assert.deepEqual(report.totals.map(x=>x[1]),[0.93,10]);
+  const excel = await fetch(base+'/api/'+scope+'/excel/period?period='+id,{headers:{cookie}});
+  assert.equal(excel.status,200);
+  const sheet = require('../src/xlsx').readSheet(Buffer.from(await excel.arrayBuffer()));
+  assert.deepEqual(sheet.slice(5,8).map(r=>r.values[5]),['6.2','3.1','10']);
+  await send(charge+'/payment',{amount:4,request_id:randomUUID()});
+  await send(charge,data(first,[pair(1,1.31),pair(8,8.07),pair(0,0.01)]),'PATCH');
+  const four = await row();
+  assert.deepEqual([four.fills.length,four.amount,four.remaining,four.paid],[4,'11.00','7.00','4.00']);
+  await send(path+'/rate',{expected_rate:10,rate:20},'PATCH');
+  const changed = await row();
+  assert.equal(changed.amount,'21.00');
+  assert.equal(changed.fills.length,4);
+  await send(charge,data(changed,[pair(1,1.31)]),'PATCH');
+  const less = await row();
+  assert.equal(less.amount,'19.00');
+  await send(charge+'/payment',{amount:15,allocation:'full',request_id:randomUUID()});
+  assert.equal((await row()).payment_status,'paid');
+  await send(charge,data(less,[]),'PATCH',409);
+  assert.deepEqual((await row()).fills,less.fills);
+  await send(charge,data(less,[pair(1,1.31),pair(5,5.25)]),'PATCH');
+  assert.equal((await row()).remaining,'5.00');
+  await send(path+'/status',{status:'closed'});
+  const next = await send(scope+'/periods',{starts:'2026-02-08',rate:10},'POST',201);
+  const [blank] = (await send('building/period/'+next.id)).rows;
+  assert.deepEqual([blank.previous_due,blank.current_reading,blank.previous_reading,blank.fills],['5.00',null,null,[]]);
+  const statement = await send(scope+'/families/'+family+'/statement');
+  assert.equal(statement.rows.length,2);
+  assert.equal(statement.remaining,'5.00');
+  assert.equal(statement.payments.length,2);
+  assert.equal((await send('admin/summary')).balance,before.balance);
+  const removal = scope+'/period-removal/all';
+  const preview = await send(removal);
+  assert.equal(preview.readings,3);
+  await send(removal,{confirm:true,version:preview.version},'DELETE');
+  assert.equal((await db.get('SELECT COUNT(*) AS n FROM building_external_fills')).n,0);
+});
