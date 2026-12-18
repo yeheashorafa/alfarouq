@@ -21,8 +21,11 @@ const signedAmount = (v) => typeof v === 'number' && validAmount(Math.abs(v));
 const whole = value => Math.ceil(value / 100) * 100;
 const serviceAmount = rate => decimal(whole(cents(rate)));
 function waterAmount(previous, current, rate) {
-  const delta = units(current) - units(previous);
-  if (delta < 0) throw new RangeError('Reading decreased');
+  return waterTotal(units(current) - units(previous),rate);
+}
+// Add all meter ticks on the bill before applying the ceiling.
+function waterTotal(delta, rate) {
+  if (!Number.isSafeInteger(delta) || delta < 0) throw new RangeError('Reading decreased');
   const amount = ((BigInt(delta) * BigInt(cents(rate)) + 99999n) / 100000n) * 100n;
   if (amount > 99999999999999n) throw new RangeError('DECIMAL(14,2) overflow');
   return decimal(Number(amount));
@@ -71,7 +74,7 @@ function balances(entries) {
     const consumption =
       row.current_reading === null
         ? null
-        : ((units(row.current_reading) - units(row.previous_reading)) / 1000).toFixed(3);
+        : row.consumption ?? ((units(row.current_reading) - units(row.previous_reading)) / 1000).toFixed(3);
     return {
       ...row,
       previous_due: decimal(previous),
@@ -100,6 +103,7 @@ module.exports = {
   serviceAmount,
   billAmount,
   waterAmount,
+  waterTotal,
   periodEnd,
   validPeriod,
   balances,

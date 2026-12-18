@@ -17,6 +17,7 @@ const {
   periodEnd,
 } = require('./accounting');
 const { listPeriods, ledger, families, cash, statement, touchesHandover } = require('./ledger');
+const {loadExtras,externalBill,updateExtras} = require('./external-fills');
 const { inTrial } = require('./collection-phase');
 const { subscribe, populate, directory, trim, location } = require('./subscriptions');
 
@@ -103,9 +104,19 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       fail(400, 'قيمة الاستهلاك خارج النطاق');
     }
   }
+  function externalPrice(row, extras) {
+    try { return externalBill(row,extras).amount; }
+    catch (error) {
+      if (error instanceof RangeError) fail(400,'تحقق من القراءات ومجموع التعبئات.');
+      throw error;
+    }
+  }
   async function changeReading(q, p, c, b, u) {
     if (typeof b.note !== 'string' || b.note.length > 300) fail(400, 'الملاحظة غير صحيحة');
     const external = p.department === 'water_external';
+    if (!external && (b.extra_readings !== undefined || b.expected_fills !== undefined))
+      fail(400,'التعبئات الإضافية متاحة للمياه الخارجية فقط.');
+    let extras;
     let total = c.amount, previous = c.previous_reading, current = c.current_reading;
     if (p.department !== 'services') {
       current = b.current_reading;
@@ -122,6 +133,11 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       // Note edits never reprice historical receipts.
       if (changed || (c.correctingOpening && !noteOnly))
         total = amount(previous, current, p.rate);
+      if (external) {
+        extras = await updateExtras(q,{...c,rate:p.rate},b,fail);
+        if (!noteOnly)
+          total = externalPrice({...c,previous_reading:previous,current_reading:current,rate:p.rate},extras);
+      }
       if (changed && !external) {
         const next = await q.get(
           `SELECT c.*,p.rate FROM building_charges c JOIN building_periods p ON p.id=c.period_id
@@ -161,7 +177,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         '، المبلغ ' +
         c.amount +
         ' ← ' +
-        total,
+        total + (external && current !== null ? '، عدد التعبئات ' + (1 + extras.length) : ''),
       q, [p.department]
     );
   }
@@ -444,6 +460,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         fail(400, 'وحدة غير صحيحة');
       if (cents(p.rate) === cents(rate) && p.unit === unit) return;
       const rows = await q.all('SELECT * FROM building_charges WHERE period_id=? FOR UPDATE', [p.id]);
+      const extras = p.department === 'water_external' ? await loadExtras(q,{period:p.id}) : null;
       for (const c of rows) {
         // A paused services subscription has a zero base amount, even if it carries a debt.
         if (p.department === 'services' ? !(c.chargeable ?? cents(c.amount)) : c.current_reading === null) continue;
@@ -451,6 +468,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         const price =
           p.department === 'services'
             ? serviceAmount(rate)
+            : extras ? externalPrice({...c,rate},extras.get(c.id))
             : amount(c.previous_reading, Number(c.current_reading), rate);
         await q.run('UPDATE building_charges SET amount=? WHERE id=?', [price, c.id]);
       }

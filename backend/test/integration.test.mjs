@@ -105,7 +105,7 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
     connection=await mysql.createConnection({host:restored.env.DB_HOST,port:Number(restored.env.DB_PORT),user:restored.env.DB_USER,password:restored.env.DB_PASSWORD,database:restored.env.DB_NAME,allowPublicKeyRetrieval:true,timezone:'Z',dateStrings:['DATE']});
     const {restore}=require('../src/restore');
     const result=await restore(connection,snapshot.data);
-    assert.equal(result.tables,24);
+    assert.equal(result.tables,25);
     await assert.rejects(restore(connection,snapshot.data),/empty/);
     const [rows]=await connection.execute('SELECT amount,status FROM transactions WHERE id=?',[tx.data.id]);
     assert.equal(rows[0].amount,'12.34');

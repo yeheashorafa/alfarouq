@@ -98,6 +98,8 @@ function init() {
       if (council) await schema.council(connection);
       const debts = !(await q.get('SELECT version FROM schema_migrations WHERE version=8'));
       if (debts) await schema.debts(connection);
+      const fills = !(await q.get('SELECT version FROM schema_migrations WHERE version=10'));
+      if (fills) await schema.fills(connection);
       const ceiling = !(await q.get('SELECT version FROM schema_migrations WHERE version=9'));
       await connection.beginTransaction();
       try {
@@ -156,6 +158,7 @@ function init() {
           await require('./rounding').upgrade(q, { fromNearest: !debts });
           await q.run('INSERT INTO schema_migrations(version) VALUES(9)');
         }
+        if (fills) await q.run('INSERT INTO schema_migrations(version) VALUES(10)');
         await connection.commit();
       } catch (err) {
         await connection.rollback();
@@ -169,7 +172,7 @@ async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
   const tables = schema.tables;
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
-  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [9]))) {
+  if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [10]))) {
     throw new Error('Required building migration missing');
   }
   await get('SELECT token_hash FROM remembered_sessions LIMIT 1');

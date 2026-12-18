@@ -45,6 +45,10 @@ async function inspect(q, department, target, fail) {
   const { where, args } = selection(department, target);
   const records = ' JOIN building_periods p ON p.id=c.period_id WHERE ' + where;
   const charges = await q.all('SELECT c.* FROM building_charges c' + records + ' ORDER BY c.id', args);
+  const fills = department === 'water_external' ? await q.all(
+    'SELECT x.* FROM building_external_fills x JOIN building_charges c ON c.id=x.charge_id' +
+      records + ' ORDER BY x.charge_id,x.fill_no',args
+  ) : [];
   const adjustments = await q.all(
     'SELECT a.* FROM building_adjustments a JOIN building_charges c ON c.id=a.charge_id' +
       records + ' ORDER BY a.id', args
@@ -83,12 +87,12 @@ async function inspect(q, department, target, fail) {
 
   // Bind confirmation to the exact content, including reversals and zero-value edits.
   const version = createHash('sha256')
-    .update(JSON.stringify([department,target,trial,periods,charges,adjustments,payments,families,blocked]))
+    .update(JSON.stringify([department,target,trial,periods,charges,fills,adjustments,payments,families,blocked]))
     .digest('hex');
   const preview = {
     department, version, blocked, trial, count:periods.length,
     starts:periods.at(-1)?.starts ?? null, ends:periods[0]?.ends ?? null,
-    rows:charges.length, readings:charges.filter(c => c.current_reading !== null).length,
+    rows:charges.length, readings:charges.filter(c => c.current_reading !== null).length + fills.length,
     payments:active.length, reversals:payments.length-active.length, adjustments:adjustments.length, paid,
     families:families.length, kept:!all && trial ? familyIds.size-families.length : 0,
     shared:families.filter(f=>f.shared).length,
