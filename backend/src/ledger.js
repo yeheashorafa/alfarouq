@@ -1,5 +1,7 @@
 const { balances, cents, decimal, serviceAmount, billAmount } = require('./accounting');
 
+const {loadExtras, externalBill} = require('./external-fills');
+
 // A closed sheet with no family rows has no readings, charges or payments.
 // An open sheet always counts, even before the first family has been added.
 async function listPeriods(q, department) {
@@ -35,9 +37,10 @@ async function chargeRows(q, department, familyId = null) {
 
 async function ledger(q, department, familyId = null) {
   const rows = await chargeRows(q,department,familyId);
+  const extras = department === 'water_external' ? await loadExtras(q,{family:familyId}) : null;
   return balances(rows.map(r => ({
     ...r,
-    amount: billAmount(r),
+    ...(extras ? externalBill(r,extras.get(r.id)) : {amount:billAmount(r)}),
     opening_due: serviceAmount(r.opening_due),
     adjustment: decimal(cents(serviceAmount(r.adjustment)) + cents(r.rounding_delta)),
   })));

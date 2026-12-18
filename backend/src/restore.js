@@ -10,20 +10,21 @@ async function restore(connection, snapshot) {
   const versions = data.schema_migrations.map((r) => r.version);
   const v4 = versions.includes(4),
     v5 = versions.includes(5),
-    v6 = versions.includes(6), v7 = versions.includes(7), v8 = versions.includes(8), v9 = versions.includes(9);
+    v6 = versions.includes(6), v7 = versions.includes(7), v8 = versions.includes(8), v9 = versions.includes(9), v10 = versions.includes(10);
   const expected = [
     ...schema.coreTables,
     ...(v4 ? schema.buildingTables : []),
     ...(v5 ? schema.settlementTables : []),
     ...(v7 ? schema.councilTables : []),
     ...(v8 ? schema.debtTables : []),
+    ...(v10 ? schema.fillTables : []),
   ];
   if (
     !versions.includes(1) ||
     !versions.includes(2) ||
     !versions.includes(3) ||
-    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) || (v8 && !v7) || (v9 && !v8) ||
-    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(v)) ||
+    (v5 && !v4) || (v6 && !v5) || (v7 && !v6) || (v8 && !v7) || (v9 && !v8) || (v10 && !v9) ||
+    versions.some((v) => ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(v)) ||
     Object.keys(data).length !== expected.length ||
     expected.some((t) => !Array.isArray(data[t])) ||
     ((v5 || sha256) && checksum(data) !== sha256) ||
@@ -47,6 +48,7 @@ async function restore(connection, snapshot) {
   if (v6) await schema.collections(connection);
   if (v7) await schema.council(connection);
   if (v8) await schema.debts(connection);
+  if (v10) await schema.fills(connection);
   let count = 0;
   await connection.beginTransaction();
   try {
@@ -90,6 +92,16 @@ async function restore(connection, snapshot) {
         'GROUP BY d.id,d.amount,d.paid_on HAVING SUM(x.amount)>d.amount OR MIN(x.deducted_on)<d.paid_on LIMIT 1'
       );
       if (invalid.length) throw Error('Inconsistent debt balance');
+    }
+    if (v10) {
+      const [invalid] = await connection.query(
+        "SELECT x.charge_id FROM building_external_fills x JOIN building_charges c ON c.id=x.charge_id " +
+        "JOIN building_periods p ON p.id=c.period_id GROUP BY x.charge_id " +
+        "HAVING MIN(p.department)<>'water_external' OR MIN(c.current_reading) IS NULL OR MIN(c.previous_reading) IS NULL " +
+        "OR MIN(x.fill_no)<>2 OR MAX(x.fill_no)<>COUNT(*)+1 OR MIN(x.previous_reading)<0 " +
+        "OR MIN(x.current_reading-x.previous_reading)<0 OR MAX(x.current_reading)>10000000000 LIMIT 1"
+      );
+      if (invalid.length) throw Error('Invalid external water fills');
     }
     await connection.commit();
     return { tables: expected.length, rows: count };

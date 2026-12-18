@@ -75,9 +75,9 @@ test(
       };
       const origin = 'http://127.0.0.1:' + env.PORT;
       let cookie;
-      async function req(path, body) {
+      async function req(path, body, method) {
         const response = await fetch(origin + '/api/' + path, {
-          method: body ? 'POST' : 'GET',
+          method: method || (body ? 'POST' : 'GET'),
           headers: { ...(cookie ? { cookie } : {}), 'Content-Type': 'application/json' },
           body: body ? JSON.stringify(body) : undefined,
         });
@@ -106,7 +106,20 @@ test(
         category:'services',date:'2026-12-02',amount:50,expected_remaining:'500.00',request_id:randomUUID()
       });
       await req('building/services/finish-trial',{confirm:true,department:'services'});
+      await req('building/water_external/families',{name:'تعبئات الاستعادة'});
+      const outside = await req('building/water_external/periods',{starts:'2026-12-03',rate:10});
+      const week = 'building/period/'+outside.id;
+      const [blank] = (await req(week)).rows;
+      await req(week+'/charge/'+blank.id,{
+        previous_reading:1,current_reading:1.62,expected_fills:blank.fill_version,
+        extra_readings:[{previous_reading:15,current_reading:15.31},{previous_reading:0,current_reading:0.01}],
+        note:''
+      },'PATCH');
       const verify = async (checkNews=true) => {
+        const [external] = (await req(week)).rows;
+        assert.equal(external.amount,checkNews ? '10.00' : '7.00');
+        assert.equal(external.fills.length,checkNews ? 3 : 1);
+        assert.equal(external.consumption,checkNews ? '0.940' : '0.620');
         assert.equal((await req('building/services/periods')).trial,false);
         assert.equal((await req('building/water_internal/periods')).trial,true);
         await req(path, body); // client retry after a service restart
@@ -146,6 +159,7 @@ test(
       file = join(dir, files[0]);
       const snapshot = JSON.parse(await readFile(file, 'utf8'));
       assert.equal(snapshot.data.building_payments.length, 1);
+      assert.equal(snapshot.data.building_external_fills.length,2);
       assert.ok(!Object.hasOwn(snapshot.data,'remembered_sessions'));
       const dest = { ...fresh, ...target.env, JWT_SECRET: random() };
       const restore = ['scripts/restore.js', file, '--target=' + target.env.DB_NAME];
@@ -165,15 +179,16 @@ test(
       const prior = await createTestDatabase();
       const legacy = join(dir, 'before-v5.json');
       try {
-        const { settlementTables,councilTables,debtTables } = require('../src/schema');
+        const { settlementTables,councilTables,debtTables,fillTables } = require('../src/schema');
         const data = Object.fromEntries(
-          Object.entries(snapshot.data).filter(([key]) => ![...settlementTables,...councilTables,...debtTables].includes(key))
+          Object.entries(snapshot.data).filter(([key]) => ![...settlementTables,...councilTables,...debtTables,...fillTables].includes(key))
         );
         data.schema_migrations = data.schema_migrations.filter((r) => r.version <= 4);
         for (const row of data.payers) delete row.account_code;
         for (const row of data.building_periods) delete row.unit;
         for (const row of data.building_payments) { delete row.allocation; delete row.applied_amount; }
         for (const row of data.building_charges) { delete row.chargeable; delete row.rounding_delta; }
+        data.building_charges.find(row=>row.id===blank.id).amount='6.20';
         assert.equal(Object.keys(data).length, 14);
         await writeFile(
           legacy,
@@ -189,11 +204,11 @@ test(
         await login();
         await verify(false);
         const upgraded = await req('admin/backup');
-        assert.equal(Object.keys(upgraded.data).length, 24);
+        assert.equal(Object.keys(upgraded.data).length, 25);
         assert.deepEqual(upgraded.data.building_payments, snapshot.data.building_payments.map(r => ({...r, allocation:'oldest', applied_amount:'61.00'})));
         assert.deepEqual(upgraded.data.transactions, snapshot.data.transactions);
         console.log(
-          'Verified legacy 14-table JSON upgrade to 24 tables without overwriting the income or payment'
+          'Verified legacy 14-table JSON upgrade to 25 tables without overwriting the income or payment'
         );
       } finally {
         if (stop) {
@@ -292,7 +307,7 @@ test('v8 ceiling upgrade rebuilds old rounded bills and keeps settlements throug
       host:env.DB_HOST,port:Number(env.DB_PORT),user:env.DB_USER,password:env.DB_PASSWORD,
       database:env.DB_NAME,allowPublicKeyRetrieval:true,dateStrings:['DATE'],
     });
-    await sql.query('DELETE FROM schema_migrations WHERE version=9');
+    await sql.query('DELETE FROM schema_migrations WHERE version>=9');
     await sql.query("INSERT INTO building_families(name,location) VALUES ('الأولى','internal'),('الثانية','internal'),('الثالثة','internal')");
     await sql.query("INSERT INTO building_subscriptions(family_id,department) VALUES (1,'water_internal'),(2,'services'),(3,'services')");
     await sql.query(`INSERT INTO building_periods(department,starts,ends,rate,status,unit) VALUES

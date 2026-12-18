@@ -24,10 +24,16 @@ function collection(p, payer, rows) {
   if (water) return {
     title, subtitle,
     headers: ['اسم العائلة', 'السابقة', 'الحالية', 'الاستهلاك', 'السعر', 'المبلغ'],
-    rows: rows.map(r => [
+    rows: rows.flatMap(r => r.fills?.length > 1 ? [
+      ...r.fills.map((x,i) => [
+        r.family_name + ' · تعبئة ' + (i+1), Number(x.previous_reading), Number(x.current_reading),
+        Number(x.consumption), Number(p.rate), Number(x.amount),
+      ]),
+      ['مجموع ' + r.family_name, null, null, Number(r.consumption), null, Number(r.amount)],
+    ] : [[
       r.family_name, reading(r.previous_reading), reading(r.current_reading), reading(r.consumption),
       Number(p.rate), r.current_reading === null ? null : Number(r.amount),
-    ]),
+    ]]),
     totals: [
       ['إجمالي الاستهلاك', rows.reduce((n, r) => n + units(r.consumption), 0) / 1000],
       ['إجمالي المبلغ', sum(rows, 'amount')],

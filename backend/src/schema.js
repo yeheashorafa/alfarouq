@@ -27,7 +27,9 @@ const settlementTables = [
 const councilTables = ['transaction_origins','audit_scopes','news_posts','news_images'];
 const council = connection => sqlFile(connection, '007-council');
 const debtTables = ['building_debts','building_debt_deductions'];
-const tables = [...coreTables, ...buildingTables, ...settlementTables, ...councilTables, ...debtTables];
+const fillTables = ['building_external_fills'];
+const fills = connection => sqlFile(connection, '010-external-fills');
+const tables = [...coreTables, ...buildingTables, ...settlementTables, ...councilTables, ...debtTables, ...fillTables];
 async function debts(connection) {
   await sqlFile(connection, '008-building-debts');
   // A very small service price can round to zero. Preserve paused vs billable rows on repricing.
@@ -76,4 +78,4 @@ async function collections(connection) {
     if (!columns.length) await connection.query('ALTER TABLE ' + table + ' ADD COLUMN ' + field + ' ' + type);
   }
 }
-module.exports = { debts, debtTables, council, councilTables, core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };
+module.exports = { fills, fillTables, debts, debtTables, council, councilTables, core, building, settlements, collections, tables, coreTables, buildingTables, settlementTables };
