@@ -207,7 +207,7 @@ test('independent external fills share one weekly payment, exact total, exports 
   assert.equal(council.rows[0].fills.length,2);
   assert.ok(!JSON.stringify(council).includes(two.note));
   assert.ok(!JSON.stringify(council).includes('fill_version'));
-  const [report] = (await send('building/reports/collection?water_external='+id)).reports;
+  const [report] = (await send('building/reports/collection?water_external='+id+'&format=json')).reports;
   assert.deepEqual(report.rows.map(r=>r[5]),[6.2,3.1,10]);
   assert.deepEqual(report.totals.map(x=>x[1]),[0.93,10]);
   const excel = await fetch(base+'/api/'+scope+'/excel/period?period='+id,{headers:{cookie}});
