@@ -127,6 +127,8 @@ test(
         assert.equal(s.remaining, '10.00');
         assert.equal(s.paid, '61.00');
         assert.equal(s.payments.length, 1);
+        assert.equal(s.payments[0].received_amount, '60.50');
+        assert.equal(Number(s.payments[0].amount), 61);
         const funds = await req('building/services/transfers');
         assert.equal(funds.collected,60.5);
         assert.equal(funds.accepted,0);
@@ -167,7 +169,7 @@ test(
       const result = await run(process.execPath, restore, { env: dest });
       assert.match(result.stdout, /Restore verified/);
       await assert.rejects(run(process.execPath, restore, { env: dest }), /empty database/);
-      stop = await boot(dest);
+      stop = await boot({...dest, DB_AUTO_MIGRATE:'false'});
       const oldSession = await fetch(origin + '/api/auth/me', {headers:{cookie}});
       assert.equal(oldSession.status,401);
       cookie = null;

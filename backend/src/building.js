@@ -18,7 +18,7 @@ const {
 } = require('./accounting');
 const { listPeriods, ledger, families, cash, statement, touchesHandover } = require('./ledger');
 const {loadExtras,externalBill,updateExtras} = require('./external-fills');
-const { inTrial } = require('./collection-phase');
+const { phase } = require('./collection-phase');
 const { subscribe, populate, directory, trim, location } = require('./subscriptions');
 
 module.exports = function ({ auth, safe, HttpError, log }) {
@@ -388,7 +388,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       return {
         periods: list.filter(p => !p.empty_closed),
         emptyPeriods: list.filter(p => p.empty_closed),
-        ...(req.user.role === 'admin' ? { trial: await inTrial(q, d) } : {}),
+        ...(req.user.role === 'admin' ? await phase(q, d) : {}),
       };
     }));
   });

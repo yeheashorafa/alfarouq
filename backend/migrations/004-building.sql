@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS building_departments (
  code VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
  payer_id INT UNSIGNED NULL,
  FOREIGN KEY(payer_id) REFERENCES payers(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS building_families (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  name VARCHAR(120) NOT NULL,
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS building_subscriptions (
  PRIMARY KEY(family_id,department),
  FOREIGN KEY(family_id) REFERENCES building_families(id),
  FOREIGN KEY(department) REFERENCES building_departments(code)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS building_periods (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  department VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS building_periods (
  status ENUM('open','closed') NOT NULL DEFAULT 'open',
  UNIQUE KEY period_start(department,starts),
  FOREIGN KEY(department) REFERENCES building_departments(code)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS building_charges (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  period_id INT UNSIGNED NOT NULL,
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS building_charges (
  UNIQUE KEY period_family(period_id,family_id),
  FOREIGN KEY(period_id) REFERENCES building_periods(id),
  FOREIGN KEY(family_id) REFERENCES building_families(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS building_payments (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  charge_id INT UNSIGNED NOT NULL,
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS building_payments (
  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(charge_id) REFERENCES building_charges(id),
  FOREIGN KEY(created_by) REFERENCES users(id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS building_transfers (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
  department VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -68,4 +68,4 @@ CREATE TABLE IF NOT EXISTS building_transfers (
  FOREIGN KEY(transaction_id) REFERENCES transactions(id),
  FOREIGN KEY(created_by) REFERENCES users(id),
  FOREIGN KEY(accepted_by) REFERENCES users(id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

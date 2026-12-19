@@ -65,6 +65,7 @@ export type Statement = {
   payments: {
     id: number;
     charge_id: number;
+    received_amount: string;
     allocation: 'current'|'oldest'|'full';
     starts: string;
     amount: string;

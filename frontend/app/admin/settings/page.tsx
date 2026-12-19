@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Copy, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/components/auth';
 import { api } from '@/lib/api';
+import { money } from '@/lib/format';
 import type { Payer } from '@/lib/types';
 
 export default function SettingsPage() {
@@ -72,7 +73,8 @@ export default function SettingsPage() {
         <section className="card" style={{ marginTop: 14 }}>
           <h3>نسخة احتياطية</h3>
           <p className="muted">حمّل تصدير JSON لبيانات النظام واحتفظ به في مكان آمن. يتضمن بيانات حساسة. تتم الاستعادة من الخادم إلى قاعدة MySQL فارغة مع فحص سلامة النسخة.</p>
-          <a className="btn ghost" href="/api/admin/backup" download>تنزيل نسخة JSON</a>
+          <div className="actions"><a className="btn ghost" href="/api/admin/backup" download>تنزيل نسخة JSON</a></div>
+          <IntegrityCheck />
         </section>
       )}
 
@@ -85,5 +87,50 @@ export default function SettingsPage() {
         <button className="btn gold" onClick={() => run(async () => { await api('/api/auth/password', { body: pw }); setPw({ current: '', next: '' }); }, 'تم تغيير كلمة المرور')}>تغيير</button>
       </section>
     </>
+  );
+}
+
+type CheckResult = {
+  checks: number; disabled: number; relations: number; badLinks: number;
+  violations: number; collation: number;
+  review: { similarDeductions: number; paymentEvents: number; receipts: number; received: string; credited: string };
+};
+
+function IntegrityCheck() {
+  const [report, show] = useState<CheckResult | null>(null);
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState(false);
+  async function check() {
+    wait(true);
+    fail(false);
+    show(null);
+    try { show(await api<CheckResult>('/api/admin/integrity')); }
+    catch { fail(true); }
+    finally { wait(false); }
+  }
+  const review = report?.review;
+  return (
+    <div className="mode-info">
+      <h3>سلامة قاعدة البيانات</h3>
+      <p>يفحص القاعدة المتصلة بالموقع فقط. لا يعدّل البيانات ولا يفحص ملف النسخة المنزّل.</p>
+      <button className="btn ghost sm" disabled={busy} onClick={check}>
+        {busy ? 'جارٍ الفحص…' : 'فحص قاعدة البيانات'}
+      </button>
+      {error && <p role="alert" className="exp">تعذّر إكمال الفحص. اطلب مراجعة إعدادات القاعدة.</p>}
+      {report && review && (
+        <div role="status">
+          <p>{report.checks === 6 && !report.disabled ? 'قيود حماية القيم الستة مفعّلة.' : 'بعض قيود الحماية ناقصة أو معطّلة.'}
+            {' '}{report.badLinks ? 'توجد علاقات تحتاج مراجعة.' : 'تطابقت العلاقات الـ' + report.relations + '.'}</p>
+          {!!report.violations && <p className="exp">توجد بيانات مخالفة أو روابط مفقودة. راجع تقرير الفحص قبل الاستعادة.</p>}
+          {!!report.collation && <p className="exp">يختلف ترتيب نصوص البنود عن المطلوب. راجع دعم قاعدة البيانات.</p>}
+          <p>مجموع الدفعات الأصلية غير الملغاة <bdi>{money(Number(review.received))}</bdi>،
+            والمعتمد في الكشوف بعد التقريب <bdi>{money(Number(review.credited))}</bdi>. لا يُضاف الفرق للصندوق.</p>
+          {review.paymentEvents !== review.receipts &&
+            <p>سجل التعديلات فيه {review.paymentEvents} عملية تسجيل دفع، وعدد الإيصالات المحفوظة {review.receipts}. راجع عمليات حذف التجارب قبل إجراء أي تسوية.</p>}
+          {!!review.similarDeductions &&
+            <p>يوجد تشابه في بعض الخصومات. راجع «مديونات العمارة» للتأكد من أن تكرار المبلغ في اليوم نفسه مقصود.</p>}
+        </div>
+      )}
+    </div>
   );
 }

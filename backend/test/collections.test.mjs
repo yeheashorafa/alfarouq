@@ -449,22 +449,31 @@ test('deletion requires a fresh preview and confirmation, respects scope and lea
   await request(service,chargePath(c)+'/payment',{amount:12,request_id:randomUUID()});
   const fresh=await request(service,path+'/removal');
   const before=await request(service,root+service+'/transfers');
-  await request(service,path,body(fresh.version),200,'DELETE');
-  assert.equal((await request(service,root+service+'/transfers')).collected,before.collected-12);
-  assert.equal(await lookup(service,id),undefined);
-  assert.equal((await lookup(water,id)).previous_reading,'9.000');
-  await request(service,path+'/statement',undefined,404);
-  await request(service,url,{family_id:id},201);
+  assert.match(fresh.blocked,/محمية/);
+  await request(service,path,body(fresh.version),409,'DELETE');
   const both=await request(admin,path+'/removal?scope=all');
   assert.equal(both.sections.length,2);
-  await request(admin,path+'?scope=all',body(both.version),200,'DELETE');
+  await request(admin,path+'?scope=all',body(both.version),409,'DELETE');
+  const shared=meters+'/'+id;
+  const across=await request(admin,shared+'/removal?scope=all');
+  await request(admin,shared+'?scope=all',body(across.version),409,'DELETE');
+  for (const target of [periodRemoval(service,c.period_id),periodRemoval(service)]) {
+    const locked=await request(admin,target);
+    assert.match(locked.blocked,/محمية/);
+    await erasePeriods(target,locked,409);
+  }
+  assert.equal((await request(admin,root+service+'/periods')).paymentProtection,true);
+  assert.equal((await request(service,root+service+'/periods')).paymentProtection,undefined);
+  assert.equal((await request(service,root+service+'/transfers')).collected,before.collected);
+  assert.equal((await lookup(service,id)).paid,'12.00');
+  assert.equal((await lookup(water,id)).previous_reading,'9.000');
+  const single=await request(water,shared+'/removal');
+  await request(water,shared,body(single.version),200,'DELETE');
   assert.equal(await lookup(water,id),undefined);
-  assert.equal(await db.get('SELECT id FROM building_families WHERE id=?',[id]),undefined);
-  assert.equal((await db.get('SELECT COUNT(*) n FROM building_payments WHERE charge_id=?',[c.id])).n,0);
-  assert.equal((await db.get('SELECT COUNT(*) n FROM building_adjustments WHERE charge_id=?',[c.id])).n,0);
+  assert.equal((await lookup(service,id)).paid,'12.00');
+  assert.equal((await db.get('SELECT COUNT(*) n FROM building_payments WHERE charge_id=?',[c.id])).n,2);
+  assert.equal((await db.get('SELECT COUNT(*) n FROM building_adjustments WHERE charge_id=?',[c.id])).n,1);
   assert.ok(await db.get("SELECT id FROM audit_log WHERE action='building_family' AND details LIKE ?",['%'+name+'%']));
-  const again=await request(service,url,{name,reference_code},201);
-  assert.notEqual(again.id,id);
 });
 
 test('a handover prevents removing its cash by either action, including through the all-sections route', async () => {
@@ -531,10 +540,11 @@ test('a later receipt cannot replace a reserved or accepted receipt, even for an
   await db.run("UPDATE building_transfers SET status='rejected' WHERE id=?",[hold]);
   const path = url + '/families/' + later.family_id;
   const preview = await request(service, path + '/removal');
-  assert.equal(preview.blocked, '');
+  assert.match(preview.blocked, /محمية/);
   await request(service, path, {
     confirm: true, version: preview.version, name: later.family_name, reference_code: later.reference_code,
-  }, 200, 'DELETE');
+  }, 409, 'DELETE');
+  await request(service,chargePath(later)+'/unpaid',paymentState(later));
   assert.equal((await funds()).available, 54.99);
   assert.equal((await lookup(service, second.family_id)).paid, '55.00');
 });
@@ -782,7 +792,7 @@ test('going live is independent, irreversible, invalidates previews and protects
   }
   const family = url + '/families/' + f.id;
   const info = await request(admin,family + '/removal?scope=all');
-  assert.match(info.blocked,/العمل الفعلي/);
+  assert.match(info.blocked,/محمية/);
   await request(admin,family + '?scope=all',{confirm:true,name:'قراءة فعلية',reference_code:'',version:info.version},409,'DELETE');
   const empty = periodRemoval(d,blank.id);
   await erasePeriods(empty,await request(admin,empty));
@@ -822,6 +832,8 @@ test('building debts are private, idempotent and independent of all collections 
   assert.equal(account.remaining,'450.00');
   assert.equal(account.deductions.length,1);
   assert.equal(account.deductions[0].deducted_on,'2026-01-15');
+  await request(admin,use,{...first,request_id:randomUUID(),expected_remaining:'450.00'},409);
+  assert.equal((await list())[0].remaining,'450.00');
   const next = {...first,amount:300,category:'water',reason:'مياه الأسبوع',expected_remaining:'450.00'};
   const saved = await Promise.all([1,2].map(async () => {
     const result = await fetch(base + use,{method:'POST',headers:{cookie:sessions[admin],'content-type':'application/json'},
@@ -953,4 +965,19 @@ test('competing deletes and a new deduction cannot erase unconfirmed history or 
     assert.deepEqual([deleted,added],[409,201]);
     assert.equal((await get()).remaining,'50.50');
   }
+});
+
+test('confirm a similar debt deduction explicitly, bind to latest matching ID and honor retries', async () => {
+  const path='/admin/debts';
+  const {id}=await request(admin,path,{name:'رصيد اختباري',reason:'صيانة',amount:300,date:'2026-02-01',request_id:randomUUID()},201);
+  const url=path+'/'+id+'/deductions';
+  const input={category:'services',amount:50,date:'2026-02-01',expected_remaining:'300.00',request_id:randomUUID()};
+  const first=await request(admin,url,input,201);
+  const similar={...input,request_id:randomUUID(),expected_remaining:'250.00',reason:'خصم إضافي'};
+  await request(admin,url,similar,409);
+  const approved={...similar,confirm_similar_id:first.id};
+  const second=await request(admin,url,approved,201);
+  assert.equal((await request(admin,url,approved,201)).id,second.id);
+  await request(admin,url,{...approved,expected_remaining:'200.00',request_id:randomUUID()},409);
+  assert.equal((await request(admin,path)).debts.find(x=>x.id===id).remaining,'200.00');
 });

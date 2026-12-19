@@ -16,6 +16,7 @@ type Props = Controls & {
   emptyPeriods: Period[];
   admin: boolean;
   trial: boolean;
+  paymentProtection: boolean;
   familyCount: number;
 };
 type Target = number | 'all';
@@ -35,7 +36,8 @@ export default function PeriodManagement(props: Props) {
   const plural = monthly ? 'الأشهر' : 'الأسابيع';
   const list = [...periods, ...emptyPeriods];
   const current = list.find(p => p.id === id) ?? list[0];
-  const canDeleteAll = trial
+  const cleanup = trial && !props.paymentProtection;
+  const canDeleteAll = cleanup
     ? list.length > 0 || familyCount > 0
     : list.length > 0 && list.every(p => p.has_rows === 0);
   const option = (p: Period) => (
@@ -69,7 +71,7 @@ export default function PeriodManagement(props: Props) {
       {admin && (
         <div className="admin-actions">
           <div className="actions">
-            {current && (trial || current.has_rows === 0) && (
+            {current && (cleanup || current.has_rows === 0) && (
               <button className="btn remove-family" disabled={busy} onClick={() => setTarget(current.id)}>
                 <Trash2 size={16} aria-hidden /> حذف {noun}
               </button>
@@ -81,10 +83,12 @@ export default function PeriodManagement(props: Props) {
             )}
           </div>
           <div className="mode-info">
-            <strong>{trial ? 'القسم في مرحلة التجربة' : 'العمل الفعلي'}</strong>
+            <strong>{props.paymentProtection ? 'حماية دفعات الخدمات' : trial ? 'القسم في مرحلة التجربة' : 'العمل الفعلي'}</strong>
             {trial ? (
               <>
-                <p>بعد تنظيف التجارب، اضغط على «بدء العمل الفعلي» لحماية كشوف هذا القسم من الحذف نهائيًا.</p>
+                {props.paymentProtection
+                  ? <p>يوجد سجل دفعات في الخدمات. يمكنك حذف الأشهر الفارغة فقط. بدء العمل الفعلي يحفظ البيانات الموجودة ويُنهي وضع التجربة نهائيًا.</p>
+                  : <p>بعد تنظيف التجارب، اضغط على «بدء العمل الفعلي» لحماية كشوف هذا القسم من الحذف نهائيًا.</p>}
                 <button className="btn gold" disabled={busy} onClick={startWork}>بدء العمل الفعلي</button>
               </>
             ) : <p>يمكن حذف الكشوف الفارغة فقط. تبقى العائلات مسجّلة في القسم.</p>}

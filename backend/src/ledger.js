@@ -115,7 +115,7 @@ async function statement(q, d, id) {
   if (!family) return null;
   const rows = await ledger(q, d, id);
   const payments = await q.all(
-    `SELECT x.id,x.charge_id,p.starts,COALESCE(x.applied_amount,CEIL(x.amount)) AS amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
+    `SELECT x.id,x.charge_id,p.starts,x.amount AS received_amount,COALESCE(x.applied_amount,CEIL(x.amount)) AS amount,x.allocation,x.created_at,u.name AS author,r.reason AS reversal,r.created_at AS reversed_at,v.name AS reversed_by
  FROM building_payments x JOIN building_charges c ON c.id=x.charge_id JOIN building_periods p ON p.id=c.period_id JOIN users u ON u.id=x.created_by
  LEFT JOIN building_payment_reversals r ON r.payment_id=x.id LEFT JOIN users v ON v.id=r.created_by
  WHERE p.department=? AND c.family_id=? ORDER BY x.id DESC`,

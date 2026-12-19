@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS building_adjustments (
   CHECK (amount <> 0),
   FOREIGN KEY(charge_id) REFERENCES building_charges(id),
   FOREIGN KEY(created_by) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS building_payment_reversals (
   payment_id INT UNSIGNED PRIMARY KEY,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS building_payment_reversals (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(payment_id) REFERENCES building_payments(id),
   FOREIGN KEY(created_by) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS building_transfer_decisions (
   transfer_id INT UNSIGNED PRIMARY KEY,
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS building_transfer_decisions (
   note VARCHAR(200) NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(transfer_id) REFERENCES building_transfers(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS building_imports (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -38,4 +38,4 @@ CREATE TABLE IF NOT EXISTS building_imports (
   UNIQUE KEY department_import(department, digest),
   FOREIGN KEY(department) REFERENCES building_departments(code),
   FOREIGN KEY(created_by) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

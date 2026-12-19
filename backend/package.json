@@ -10,10 +10,12 @@
     "start": "node --env-file-if-exists=.env src/server.js",
     "create-admin": "node --env-file-if-exists=.env scripts/create-admin.js",
     "restore": "node --env-file-if-exists=.env scripts/restore.js",
+    "db:check": "node --env-file-if-exists=.env scripts/integrity.js",
+    "db:repair": "node --env-file-if-exists=.env scripts/integrity.js --apply",
     "backup": "node --env-file-if-exists=.env scripts/backup.js",
     "test": "node --test test/*.test.*",
     "test:unit": "node --test test/unit.test.cjs",
-    "test:integration": "node --test test/integration.test.mjs test/building.test.mjs test/collections.test.mjs",
+    "test:integration": "node --test test/integration.test.mjs test/building.test.mjs test/collections.test.mjs test/integrity.test.mjs",
     "test:system": "node --test test/system.test.mjs",
     "test:coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.js --test test/*.test.*",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.js"

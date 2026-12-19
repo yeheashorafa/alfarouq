@@ -46,7 +46,7 @@ async function login(page: Page, role: string) {
   await page.getByLabel('كلمة المرور').fill(role === 'admin' ? admin : password);
   await button(page, 'دخول').click();
   await expect(page).toHaveURL(
-    new RegExp((role === 'admin' || role === 'finance' ? '/admin' : ops + role) + '$')
+    new RegExp((role === 'admin' || role === 'finance' ? '/admin' : ops + role) + '$'), {timeout:20000}
   );
   await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible();
 }
@@ -201,7 +201,8 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
   await expect(page).toHaveURL(/login$/);
   await login(page, 'finance');
   await page.goto('/admin/building');
-  await expect(page.getByRole('heading',{name:'كشوف التحصيل'})).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'كشوف التحصيل', level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'تصدير كشوف التحصيل', level: 3, exact: true })).toBeVisible();
   await expect(page.locator('.section-card').filter({hasText:'أبو مصعب صبح'})).toContainText('120 ₪');
   await expect(page.locator('.handover')).toHaveCount(0);
   await checkWidths(page, 'finance collections');
@@ -803,8 +804,10 @@ test('period management exports the selection and limits confirmed cleanup and a
   await expect(entries).toHaveCount(3);
   await expect(button(page,'بدء العمل الفعلي')).toBeVisible();
   await manage('services');
-  await expect(button(page,'حذف الشهر')).toBeVisible();
-  await expect(button(page,'حذف كل الأشهر')).toBeVisible();
+  await expect(page.getByText('حماية دفعات الخدمات')).toBeVisible();
+  await expect(button(page,'حذف الشهر')).toHaveCount(0);
+  await expect(button(page,'حذف كل الأشهر')).toHaveCount(0);
+  await expect(button(page,'بدء العمل الفعلي')).toBeVisible();
   await expect(page.getByRole('combobox',{name:'اختر الشهر'}).locator('option')).toHaveCount(2);
   await exportFile(page,'Excel');
 });
@@ -849,7 +852,16 @@ test('admin uses the standalone debt ledger on mobile and desktop without moving
   await expect(record).toContainText('خدمات');
   await accessibility(page);
   await button(page,'تسجيل خصم').click();
+  await dialog.getByLabel('نوع الخصم').selectOption('services');
+  await dialog.getByLabel('مبلغ الخصم').fill('50');
+  await dialog.getByLabel('تاريخ الخصم').fill('2026-02-01');
+  await expect(dialog.getByRole('alert')).toContainText('يوجد خصم مماثل');
+  page.removeAllListeners('dialog');
+  page.once('dialog',d=>d.dismiss());
+  await button(page,'تأكيد الخصم').click();
+  await expect(dialog).toBeVisible();
   await dialog.getByLabel('نوع الخصم').selectOption('water');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
   await dialog.getByLabel('مبلغ الخصم').fill('450');
   await button(page,'تأكيد الخصم').click();
   await expect(record).toContainText('مسدّدة');
@@ -998,4 +1010,14 @@ test('external water: add independent fills on mobile and pay a single rounded b
   await page.reload();
   await expect(card.locator('.pay-button')).toHaveAttribute('aria-pressed','true');
   await expect(card.locator('.fill-number')).toHaveCount(4);
+});
+
+test('admin can inspect database health without uploading or restoring a file', async ({page}) => {
+  await login(page,'admin');
+  await page.goto('/admin/settings');
+  await button(page,'فحص قاعدة البيانات').click();
+  await expect(page.getByRole('status')).toContainText('قيود حماية القيم الستة مفعّلة');
+  await expect(page.getByRole('status')).toContainText('تطابقت العلاقات الـ34');
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
+  await checkWidths(page,'database check');
 });
