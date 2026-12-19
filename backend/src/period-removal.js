@@ -1,6 +1,6 @@
 const { createHash } = require('node:crypto');
 const { departments, labels, cents, decimal } = require('./accounting');
-const { inTrial, finishTrial } = require('./collection-phase');
+const { canCleanTrial, finishTrial } = require('./collection-phase');
 const { listPeriods, touchesHandover } = require('./ledger');
 
 function adminDepartment(req, fail) {
@@ -37,7 +37,7 @@ async function subscriptions(q, department) {
 }
 
 async function inspect(q, department, target, fail) {
-  const trial = await inTrial(q,department);
+  const trial = await canCleanTrial(q,department);
   const all = target === 'all';
   const list = await listPeriods(q, department);
   const periods = list.filter(p => all || p.id === target);
@@ -81,7 +81,7 @@ async function inspect(q, department, target, fail) {
   if (active.length && await touchesHandover(q,department,active[0].id))
     blocked = 'لا يمكن الحذف لأن جزءًا من المبلغ محجوز أو مسلّم للصندوق.';
   else if (!trial && charges.length)
-    blocked = 'بدأ العمل الفعلي. يمكن حذف الكشوف الفارغة فقط.';
+    blocked = 'الكشوف محمية. يمكن حذف الكشوف الفارغة فقط.';
   else if (!all && charges.length && list.some(p => p.starts > periods[0].starts && p.has_rows))
     blocked = 'يوجد كشف أحدث فيه بيانات. احذف آخر كشف أولًا أو اختر حذف الكل في هذا القسم.';
 

@@ -103,6 +103,14 @@ module.exports = function ({ admin, adminOnly, route, db, HttpError }) {
       const remaining = cents(record.amount) - cents(spent);
       if (decimal(remaining) !== b.expected_remaining) fail(409,'تغيّر الرصيد. حدّث الصفحة وراجع الخصومات.');
       if (cents(fields.amount) > remaining) fail(400,'المبلغ أكبر من الرصيد المتبقي.');
+      // A second identical amount can be intentional. Confirm the latest matching
+      // record while holding the same parent lock used for balance validation.
+      const similar = await q.get(
+        'SELECT id FROM building_debt_deductions WHERE debt_id=? AND deducted_on=? AND category=? AND amount=? ORDER BY id DESC LIMIT 1',
+        [fields.debt_id,fields.deducted_on,fields.category,fields.amount]
+      );
+      if (similar && b.confirm_similar_id !== similar.id)
+        fail(409,'يوجد خصم مماثل في اليوم نفسه. راجع سجل الخصومات قبل التأكيد.');
       const result = await q.run(
         'INSERT INTO building_debt_deductions(amount,request_id,debt_id,category,reason,deducted_on,created_by) VALUES(?,?,?,?,?,?,?)',
         [fields.amount,fields.request_id,fields.debt_id,fields.category,fields.reason,fields.deducted_on,fields.created_by]

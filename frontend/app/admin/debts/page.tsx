@@ -151,6 +151,10 @@ function DebtDialog({ debt, saved, close }: { debt: Debt | null; saved: () => vo
   const [value, change] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
+  const [category, setCategory] = useState('');
+  const [date, setDate] = useState(() => debt && debt.paid_on > today() ? debt.paid_on : today());
+  const similar = debt?.deductions.find(x =>
+    x.deducted_on === date && x.category === category && cents(x.amount) === cents(value));
   const after = debt ? cents(debt.remaining) - cents(value) : 0;
   useEffect(() => {
     const modal = ref.current!;
@@ -160,9 +164,10 @@ function DebtDialog({ debt, saved, close }: { debt: Debt | null; saved: () => vo
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current || after < 0) return;
+    if (similar && !window.confirm('سُجّل خصم بنفس المبلغ والبند والتاريخ. هل تريد تسجيل خصم إضافي؟')) return;
     const fields = new FormData(event.currentTarget);
     const data = { ...Object.fromEntries(fields), amount: Number(value),
-      ...(debt ? { expected_remaining: debt.remaining } : {}) };
+      ...(debt ? { expected_remaining: debt.remaining, confirm_similar_id: similar?.id } : {}) };
     const key = JSON.stringify(data);
     if (!keys.current.has(key)) keys.current.set(key,crypto.randomUUID());
     pending.current = true;
@@ -188,7 +193,7 @@ function DebtDialog({ debt, saved, close }: { debt: Debt | null; saved: () => vo
           <>
             <div>{debt.reason} · المتبقي <bdi>{amount(debt.remaining)}</bdi></div>
             <label>نوع الخصم
-              <select className="input" name="category" required defaultValue="">
+              <select className="input" name="category" required value={category} onChange={e => setCategory(e.target.value)}>
                 <option value="" disabled>اختر نوع الخصم</option>
                 <option value="services">خدمات</option><option value="water">مياه</option>
               </select>
@@ -201,12 +206,16 @@ function DebtDialog({ debt, saved, close }: { debt: Debt | null; saved: () => vo
         </label>
         <label>{debt ? 'تاريخ الخصم' : 'تاريخ الدفع'}
           <input className="input" type="date" name="date" min={debt?.paid_on}
-            defaultValue={debt && debt.paid_on > today() ? debt.paid_on : today()} required />
+            value={date} onChange={e => setDate(e.target.value)} required />
         </label>
         <label>{debt ? 'تفاصيل الخصم (اختياري)' : 'سبب الدفع'}
           <input className="input" name="reason" maxLength={300} required={!debt}
             placeholder={debt ? 'مثال، خدمات شهر آذار' : 'مثال، صيانة مضخة المياه'} />
         </label>
+        {similar && <div role="alert" className="alert err">
+          يوجد خصم مماثل بتاريخ <bdi>{fmtDate(date)}</bdi> بقيمة <bdi>{amount(similar.amount)}</bdi>
+          {similar.reason && ' مقابل ' + similar.reason}. تأكد أن هذا خصم إضافي قبل المتابعة.
+        </div>}
         {debt && value && (after < 0 ? <strong className="exp">المبلغ أكبر من الرصيد المتبقي.</strong>
           : <strong>المتبقي بعد الخصم <bdi>{money(after / 100)}</bdi></strong>)}
         {error && <div className="alert err" role="alert">{error}</div>}

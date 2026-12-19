@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS building_debts (
  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
  CHECK (amount > 0),
  FOREIGN KEY (created_by) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS building_debt_deductions (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -25,4 +25,4 @@ CREATE TABLE IF NOT EXISTS building_debt_deductions (
  FOREIGN KEY (debt_id) REFERENCES building_debts(id),
  FOREIGN KEY (created_by) REFERENCES users(id),
  INDEX debt_history (debt_id,id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

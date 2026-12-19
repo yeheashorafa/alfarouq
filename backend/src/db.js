@@ -2,7 +2,8 @@ const mysql = require('mysql2/promise');
 const schema = require('./schema');
 const { departments } = require('./accounting');
 const { phaseKey } = require('./collection-phase');
-const { checksum } = require('./restore');
+const { checksum } = require('./compare-backup');
+const { assertChecks } = require('./integrity');
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const { validPassword } = require('./validation');
@@ -74,8 +75,16 @@ async function transaction(fn, {fresh = false} = {}) {
 
 let initialization;
 function init() {
-  if (initialization) return initialization;
-  initialization = withConnection(async (connection, q) => {
+  if (!initialization) {
+    const mode = process.env.DB_AUTO_MIGRATE ?? 'true';
+    if (!['true','false'].includes(mode)) return Promise.reject(Error('DB_AUTO_MIGRATE must be true or false'));
+    const start = mode === 'false' ? verifySchema : migrate;
+    initialization = start().catch(error => { initialization = undefined; throw error; });
+  }
+  return initialization;
+}
+async function migrate() {
+  return withConnection(async (connection, q) => {
     // Serialize schema creation and initial account across concurrent application starts.
     const lock = 'alfarouq:' + crypto.createHash('sha256').update(database).digest('hex').slice(0, 48);
     const acquired = await q.get('SELECT GET_LOCK(?, 30) AS acquired', [lock]);
@@ -101,6 +110,7 @@ function init() {
       const fills = !(await q.get('SELECT version FROM schema_migrations WHERE version=10'));
       if (fills) await schema.fills(connection);
       const ceiling = !(await q.get('SELECT version FROM schema_migrations WHERE version=9'));
+      await assertChecks(connection);
       await connection.beginTransaction();
       try {
         const defaults = [
@@ -108,9 +118,11 @@ function init() {
           ['building', 'عمارة الفاروق'],
           ['officer', ''],
           ['opening_balance', '0'],
-          // INSERT IGNORE preserves the live setting on restart and after restore.
-          ...departments.map(d => [phaseKey(d), 'trial'])
         ];
+        // A lost phase setting for a populated department must not re-enable cleanup.
+        const enrolled = new Set((await q.all('SELECT DISTINCT department FROM building_subscriptions'))
+          .map(row => row.department));
+        for (const d of departments) defaults.push([phaseKey(d), enrolled.has(d) ? 'live' : 'trial']);
         for (const [key, value] of defaults) {
           await q.run('INSERT IGNORE INTO settings(`key`,value) VALUES(?,?)', [key, value]);
         }
@@ -165,11 +177,11 @@ function init() {
         throw err;
       }
     } finally { await q.get('SELECT RELEASE_LOCK(?)', [lock]); }
-  }).catch(error => { initialization = undefined; throw error; });
-  return initialization;
+  });
 }
 async function health() { await get('SELECT 1 AS ok'); }
 async function verifySchema() {
+  await withConnection(assertChecks);
   const tables = schema.tables;
   for (const table of tables) await get('SELECT 1 FROM ' + table + ' LIMIT 1');
   if (!(await get('SELECT version FROM schema_migrations WHERE version=?', [10]))) {
@@ -199,4 +211,4 @@ async function snapshot() {
   });
 }
 const write = fn => transaction(fn, {fresh:true});
-module.exports = { init, write, withConnection, all, get, run, transaction, health, verifySchema, snapshot, close: () => pool.end() };
+module.exports = { init, migrate, write, withConnection, all, get, run, transaction, health, verifySchema, snapshot, close: () => pool.end() };

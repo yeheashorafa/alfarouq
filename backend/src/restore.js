@@ -1,6 +1,6 @@
-const { createHash } = require('node:crypto');
+const { checksum, compareTable } = require('./compare-backup');
+const { inspect, financialViolations } = require('./integrity');
 const schema = require('./schema');
-const checksum = (data) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
 // No client supplied SQL, table names or column names. Restoration never replaces a table.
 async function restore(connection, snapshot) {
@@ -39,9 +39,17 @@ async function restore(connection, snapshot) {
   ) {
     throw Error('Incomplete or damaged backup');
   }
+  if (v10) {
+    for (const d of ['services','water_external','water_internal']) {
+      if (!data.settings.some(s => s.key==='collection_phase_'+d && ['trial','live'].includes(s.value)))
+        throw Error('Missing or invalid collection protection setting');
+    }
+  }
   const [existing] = await connection.query('SHOW TABLES');
   if (existing.length) throw Error('Restore requires a new empty database');
   await connection.query("SET time_zone = '+00:00'");
+  const [[checks]] = await connection.query('SELECT @@session.foreign_key_checks AS enabled');
+  if (!Number(checks.enabled)) throw Error('Foreign key checks must be enabled');
   await schema.core(connection);
   if (v4) await schema.building(connection);
   if (v5) await schema.settlements(connection);
@@ -77,31 +85,12 @@ async function restore(connection, snapshot) {
         await connection.execute(sql, values);
         count++;
       }
-      const [[result]] = await connection.query('SELECT COUNT(*) AS n FROM ' + table);
-      if (Number(result.n) !== data[table].length) throw Error('Row count mismatch');
-    }
-    if (v4) {
-      const [bad] = await connection.query(
-        "SELECT b.id FROM building_transfers b LEFT JOIN transactions t ON b.transaction_id=t.id WHERE (b.status='accepted' AND (t.id IS NULL OR t.type<>'income' OR t.status<>'active' OR t.amount<>b.amount)) OR (b.status<>'accepted' AND t.id IS NOT NULL) LIMIT 1"
-      );
-      if (bad.length) throw Error('Inconsistent financial links');
-    }
-    if (v8) {
-      const [invalid] = await connection.query(
-        'SELECT d.id FROM building_debts d JOIN building_debt_deductions x ON x.debt_id=d.id ' +
-        'GROUP BY d.id,d.amount,d.paid_on HAVING SUM(x.amount)>d.amount OR MIN(x.deducted_on)<d.paid_on LIMIT 1'
-      );
-      if (invalid.length) throw Error('Inconsistent debt balance');
+      await compareTable(connection, table, data[table]);
     }
     if (v10) {
-      const [invalid] = await connection.query(
-        "SELECT x.charge_id FROM building_external_fills x JOIN building_charges c ON c.id=x.charge_id " +
-        "JOIN building_periods p ON p.id=c.period_id GROUP BY x.charge_id " +
-        "HAVING MIN(p.department)<>'water_external' OR MIN(c.current_reading) IS NULL OR MIN(c.previous_reading) IS NULL " +
-        "OR MIN(x.fill_no)<>2 OR MAX(x.fill_no)<>COUNT(*)+1 OR MIN(x.previous_reading)<0 " +
-        "OR MIN(x.current_reading-x.previous_reading)<0 OR MAX(x.current_reading)>10000000000 LIMIT 1"
-      );
-      if (invalid.length) throw Error('Invalid external water fills');
+      if (!(await inspect(connection)).ok) throw Error('Restored schema, balances or relationships are inconsistent');
+    } else if ((await financialViolations(connection,{v4,v8,v10})).length) {
+      throw Error('Inconsistent financial links or debt balances');
     }
     await connection.commit();
     return { tables: expected.length, rows: count };

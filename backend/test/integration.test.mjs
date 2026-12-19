@@ -93,6 +93,12 @@ test('authentication, roles, financial lifecycle and negative cases', async () =
   const jwt=require('jsonwebtoken');
   const expired=jwt.sign({uid:admin.data.user.id,sv:0},process.env.JWT_SECRET,{expiresIn:-1,issuer:'alfarouq-mysql-v1'});
   assert.equal((await request('/api/auth/me','GET',undefined,'token='+expired)).status,401);
+  assert.equal((await request('/api/admin/integrity')).status,401);
+  assert.equal((await request('/api/admin/integrity','GET',undefined,editor.cookie)).status,403);
+  const report=await request('/api/admin/integrity','GET',undefined,admin.cookie);
+  assert.equal(report.status,200);
+  assert.deepEqual([report.data.checks,report.data.relations,report.data.badLinks,report.data.violations,report.data.collation],[6,34,0,0,0]);
+  assert.ok(!JSON.stringify(report.data).includes('password_hash'));
   const snapshot=await request('/api/admin/backup','GET',undefined,admin.cookie);
   assert.equal(snapshot.status,200);
   assert.equal(snapshot.data.format,'alfarouq-mysql-json-v1');

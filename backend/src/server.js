@@ -534,6 +534,20 @@ route(admin, 'post', '/share/regenerate', adminOnly, async (req, res) => {
   });
   res.json({ token });
 });
+route(admin, 'get', '/integrity', adminOnly, async (req, res) => {
+  const {inspect} = require('./integrity');
+  const report = await db.withConnection(async c => {
+    await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await c.query('START TRANSACTION READ ONLY');
+    try { return await inspect(c); } finally { await c.rollback(); }
+  });
+  // Only aggregate results leave the server.
+  res.json({
+    checks:report.checks, disabled:report.disabled.length, relations:report.relations,
+    badLinks:report.badLinks.length, violations:report.violations.length,
+    collation:report.collation.length, review:report.review,
+  });
+});
 route(admin, 'get', '/backup', adminOnly, async (req, res) => {
   const snapshot = await db.snapshot();
   res.attachment('alfarouq-' + new Date().toISOString().slice(0,10) + '.json').json(snapshot);

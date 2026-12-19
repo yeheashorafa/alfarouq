@@ -28,6 +28,7 @@ type Bundle = {
   periods: Period[];
   emptyPeriods: Period[];
   trial: boolean;
+  paymentProtection: boolean;
   detail?: { period: Period; rows: Charge[] };
 };
 export type Post = (url: string, body: Record<string, unknown>, message: string) => Promise<boolean>;
@@ -53,15 +54,15 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const url = base + '/' + d;
   const load = useCallback(async () => {
     const version = ++seq.current;
-    const [family, { periods, emptyPeriods = [], trial = false }] = await Promise.all([
+    const [family, { periods, emptyPeriods = [], trial = false, paymentProtection = false }] = await Promise.all([
       api<{ families: Family[]; directory: Person[] }>(url + '/families'),
-      api<{ periods: Period[]; emptyPeriods?: Period[]; trial?: boolean }>(url + '/periods'),
+      api<{ periods: Period[]; emptyPeriods?: Period[]; trial?: boolean; paymentProtection?: boolean }>(url + '/periods'),
     ]);
     const id = periods.some((p) => p.id === selection.current) ? selection.current : periods[0]?.id;
     const detail = id ? await api<NonNullable<Bundle['detail']>>(base + '/period/' + id) : undefined;
     if (version === seq.current) {
       selection.current = id;
-      setData({ ...family, periods, emptyPeriods, trial, detail });
+      setData({ ...family, periods, emptyPeriods, trial, paymentProtection, detail });
     }
   }, [url]);
   useEffect(() => {
@@ -229,10 +230,15 @@ export default function DepartmentPanel({ department: d }: { department: Departm
       {!data && !error && <p role="status">جارٍ التحميل…</p>}
       {data && (
         <>
+          {admin && data.paymentProtection && panel === 'sheet' && (
+            <div className="mode-info" role="note">
+              دفعات الخدمات محمية من الحذف. لتثبيت الحماية نهائيًا، افتح «إدارة الأشهر» واختر «بدء العمل الفعلي».
+            </div>
+          )}
           {panel === 'periods' && (
             <PeriodManagement department={d} selected={period?.id} periods={data.periods}
               emptyPeriods={data.emptyPeriods} run={run} busy={busy} error={error} admin={admin}
-              trial={data.trial} familyCount={data.families.length} />
+              trial={data.trial} paymentProtection={data.paymentProtection} familyCount={data.families.length} />
           )}
           {task && (
             <FamilyDialog {...task} department={d} admin={admin} manager={manager} run={run}

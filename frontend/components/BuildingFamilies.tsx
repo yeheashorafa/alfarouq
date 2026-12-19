@@ -139,6 +139,8 @@ export default function BuildingFamilies({ department: d, families, admin, manag
                           <span>
                             #{p.id} · {fmtDateTime(p.created_at)} · {p.author} ·{' '}
                             <bdi>{money(Number(p.amount))}</bdi>
+                            {manager && p.received_amount != null && Number(p.received_amount) !== Number(p.amount) &&
+                              <small> معتمد في الكشف · المقبوض فعلًا <bdi>{money(Number(p.received_amount))}</bdi></small>}
                             {p.allocation === 'current' && ' · للفترة الحالية فقط'}
                             {p.allocation === 'full' && ' · سداد كامل'}
                           </span>

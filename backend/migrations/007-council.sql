@@ -3,14 +3,14 @@ CREATE TABLE IF NOT EXISTS transaction_origins (
   original_category VARCHAR(40) NOT NULL,
   author_role VARCHAR(24) NULL,
   FOREIGN KEY (transaction_id) REFERENCES transactions(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS audit_scopes (
   audit_id INT UNSIGNED NOT NULL,
   scope VARCHAR(24) NOT NULL,
   PRIMARY KEY(scope,audit_id),
   FOREIGN KEY(audit_id) REFERENCES audit_log(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS news_posts (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS news_posts (
   INDEX news_date(deleted_at,id),
   FOREIGN KEY (created_by) REFERENCES users(id),
   FOREIGN KEY (updated_by) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS news_images (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -37,4 +37,4 @@ CREATE TABLE IF NOT EXISTS news_images (
   jpeg MEDIUMTEXT CHARACTER SET ascii NOT NULL,
   UNIQUE KEY gallery(post_id,position_no),
   FOREIGN KEY(post_id) REFERENCES news_posts(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
