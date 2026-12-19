@@ -201,7 +201,8 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
   await expect(page).toHaveURL(/login$/);
   await login(page, 'finance');
   await page.goto('/admin/building');
-  await expect(page.getByRole('heading',{name:'كشوف التحصيل'})).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'كشوف التحصيل', level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'تصدير كشوف التحصيل', level: 3, exact: true })).toBeVisible();
   await expect(page.locator('.section-card').filter({hasText:'أبو مصعب صبح'})).toContainText('120 ₪');
   await expect(page.locator('.handover')).toHaveCount(0);
   await checkWidths(page, 'finance collections');
