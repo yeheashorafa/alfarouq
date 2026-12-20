@@ -164,7 +164,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
       b.note.trim(),
       c.id,
     ]);
-    await verify(q, p.department, c.family_id);
+    const rows = await verify(q, p.department, c.family_id);
     await log(
       u.id,
       'building_reading',
@@ -180,6 +180,8 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         total + (external && current !== null ? '، عدد التعبئات ' + (1 + extras.length) : ''),
       q, [p.department]
     );
+    // Return the same verified ledger row as GET /period, without reloading the entire sheet.
+    return rows.find(row => row.id === c.id);
   }
 
   route('get', '/departments', async (req, res) =>
@@ -495,7 +497,7 @@ module.exports = function ({ auth, safe, HttpError, log }) {
     res.json({ ok: true });
   });
   route('patch', '/period/:id/charge/:charge', async (req, res) => {
-    await db.write(async (q) => {
+    const row = await db.write(async (q) => {
       const { p, c } = await charge(q, req);
       const b = req.body || {};
       if ((Object.hasOwn(b, 'expected_previous') && b.expected_previous !== c.previous_reading) ||
@@ -505,9 +507,9 @@ module.exports = function ({ auth, safe, HttpError, log }) {
         fail(409, 'تغيّرت القراءة، حدّث الكشف أولًا');
       if (Object.hasOwn(b, 'expected_note') && b.expected_note !== c.note)
         fail(409, 'تغيّرت الملاحظة، حدّث الكشف أولًا');
-      await changeReading(q, p, c, b, req.user);
+      return changeReading(q, p, c, b, req.user);
     });
-    res.json({ ok: true });
+    res.json({ ok: true, row });
   });
   route('post', '/period/:id/charge/:charge/payment', async (req, res) => {
     const b = req.body || {};

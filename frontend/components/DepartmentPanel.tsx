@@ -19,7 +19,7 @@ import {
 import BuildingFamilies, { AddFamily, FamilyDialog, type FamilyAction } from './BuildingFamilies';
 import PeriodManagement from './PeriodManagement';
 import { ReportExports } from './ReportExports';
-import { PeriodPanel, PriceFields, SheetHeader, SheetStats } from './CollectionTable';
+import { PeriodPanel, PriceFields, SheetHeader, SheetStats, SheetScroll } from './CollectionTable';
 import { CalendarDays, ArrowRight, Plus, RotateCw, Droplets, Building2, ChevronDown } from 'lucide-react';
 
 type Bundle = {
@@ -110,7 +110,7 @@ export default function DepartmentPanel({ department: d }: { department: Departm
   const go = (next: typeof panel) => {
     if (busy || !mayLeave()) return;
     setPanel(next);
-    if (next === 'periods') void run(async () => {}, '');
+    if (next !== 'sheet') void run(async () => {}, '');
     setMsg('');
     setError('');
   };
@@ -295,6 +295,15 @@ export default function DepartmentPanel({ department: d }: { department: Departm
                   error={error}
                   familyActions={familyActions}
                   onDraft={setDraft}
+                  onReadingSaved={(saved) => {
+                    setData(current => {
+                      const sheet = current?.detail;
+                      if (!current || !sheet || sheet.period.id !== saved.period_id) return current;
+                      return { ...current, detail: {
+                        ...sheet, rows: sheet.rows.map(row => row.id === saved.id ? saved : row),
+                      }};
+                    });
+                  }}
                   picker={picker}
                   add={period?.status === 'open' ? add : null}
                   exports={
@@ -441,6 +450,7 @@ function NewPeriod({
         )}
         {!last && (
           <>
+            <SheetScroll>
             <table
               className={'collection-table ' + (services ? 'monthly' : 'weekly')}
               aria-label={services ? 'كشف الشهر' : 'كشف الأسبوع'}
@@ -471,6 +481,7 @@ function NewPeriod({
                 ))}
               </tbody>
             </table>
+            </SheetScroll>
             <p className="sheet-start">
               {included.length
                 ? services
