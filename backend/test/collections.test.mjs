@@ -194,7 +194,9 @@ test('single and bulk trial cleanup protect history, shared names and cash, and 
   await request(water, w + '/families', {family_id:f.id, initial_reading:1}, 201);
   const first = await request(water, w + '/periods', {starts:'2026-11-26', rate:10}, 201);
   const row = await lookup(water, f.id);
-  await patch(water, chargePath(row), {current_reading:3, note:'تجربة'});
+  const saved = await patch(water, chargePath(row), {current_reading:3, note:'تجربة'});
+  assert.deepEqual(saved.row,await lookup(water,f.id));
+  assert.equal(saved.row.remaining,'20.00');
   await request(water, chargePath(row) + '/payment', {amount:5, request_id:randomUUID()});
   await request(water, root + 'period/' + first.id + '/status', {status:'closed'});
   const extra = await request(water, w + '/families', {name:'لآخر أسبوع فقط'}, 201);
@@ -758,7 +760,10 @@ test('external weeks accept independent reading pairs and reject stale changes t
   const current = async () => (await period(admin,next.id)).rows[0];
   const row = await current();
   assert.deepEqual([row.previous_reading,row.current_reading,row.previous_due],[null,null,'9.00']);
-  await patch(admin,chargePath(row),{previous_reading:0,current_reading:2.5,note:'من الصفر'});
+  const saved = await patch(admin,chargePath(row),{previous_reading:0,current_reading:2.5,note:'من الصفر'});
+  assert.deepEqual(saved.row,await current());
+  assert.notEqual(saved.row.fill_version,row.fill_version);
+  assert.equal(saved.row.remaining,'17.00');
   await patch(admin,chargePath(row),{previous_reading:1,current_reading:2.5,expected_previous:null,note:''},409);
   await patch(admin,chargePath(c),{previous_reading:200,current_reading:204,note:'أسبوع قديم'});
   const updated = await current();

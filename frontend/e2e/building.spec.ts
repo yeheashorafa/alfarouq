@@ -174,7 +174,7 @@ test('services to finance: pay carried debt in full, enter cash manually, verify
   await page.reload();
   await expect(card.locator('.pay-button')).toHaveText('دفع');
   await expect(card.locator('.pay-button')).toHaveAttribute('aria-pressed', 'true');
-  await expect(card.locator('.unpaid-button')).toBeEnabled();
+  await expect(card.locator('.payment-choice button')).toHaveCount(1);
   await exportFile(page, 'PDF');
   const firstSheet = readSheet(await exportFile(page, 'Excel'));
   expect(
@@ -303,8 +303,15 @@ for (const d of ['water_internal', 'water_external']) {
       'الدفع',
     ]);
     await page.setViewportSize({ width: 375, height: 812 });
-    await expect(card.getByLabel('القراءة الحالية')).toBeInViewport();
+    const scroller = page.locator('.sheet-scroll');
+    await expect(scroller).toBeVisible();
+    expect(await scroller.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(page.locator('.collection-table thead th:visible')).toHaveCount(7);
+    await scroller.evaluate(el => { el.scrollLeft = -el.scrollWidth; });
+    await expect(card.locator('.family-name')).toBeInViewport();
     await expect(card.locator('.pay-button')).toBeInViewport();
+    await scroller.evaluate(el => { el.scrollLeft = 0; });
+    await expect(card.getByRole('button',{name:'حفظ',exact:true})).toHaveCount(0);
     await page.getByLabel('سعر الكوب').fill('3');
     await expect(button(page, 'تصدير Excel')).toBeDisabled();
     await button(page, 'تطبيق على الجميع').click();
@@ -320,6 +327,8 @@ for (const d of ['water_internal', 'water_external']) {
     await expect(card.locator('.row-amount')).toHaveText('7 ₪');
     await expect(button(page, 'تصدير PDF')).toBeDisabled();
     await card.locator('.family-toggle').click();
+    await expect(page.locator('.reading-notice')).toContainText('تم حفظ القراءة');
+    await expect(card.getByLabel('القراءة الحالية')).toHaveValue('12.250');
     await card.getByLabel('ملاحظات').fill('تجربة القراءة');
     await card.getByRole('button', { name: 'حفظ التغييرات' }).click();
     await saved(page);
@@ -347,8 +356,8 @@ for (const d of ['water_internal', 'water_external']) {
       await expect(card.getByLabel('القراءة السابقة')).toHaveValue('');
       await card.getByLabel('القراءة السابقة').fill('1.5');
       await card.getByLabel('القراءة الحالية').fill('2');
-      await card.getByRole('button',{name:'حفظ', exact:true}).click();
-      await saved(page);
+      await card.getByLabel('القراءة الحالية').press('Tab');
+      await expect(page.locator('.reading-notice')).toContainText('تم حفظ القراءة');
       await page.reload();
       await expect(card.getByLabel('القراءة السابقة')).toHaveValue('1.500');
       await expect(card.locator('.row-amount')).toHaveText('2 ₪');
@@ -527,10 +536,9 @@ test('a single tap pays a family without prior debt and survives reload', async 
   await saved(page, 'تمت إضافة العائلة');
   const row = page.locator('.family-entry').filter({ hasText: 'دفع مباشر' });
   await expect(row.locator('.pay-button')).toHaveText('دفع');
-  await expect(row.locator('.unpaid-button')).toHaveText('لم يدفع');
-  await expect(row.locator('.unpaid-button')).toHaveAttribute('aria-pressed', 'true');
-  await row.locator('.unpaid-button').click();
-  await expect(row).toContainText('لا توجد دفعة مسجّلة');
+  await expect(row.locator('.payment-choice button')).toHaveCount(1);
+  await expect(row.locator('.pay-button')).toHaveAttribute('aria-pressed','false');
+  await expect(row.getByRole('button',{name:'لم يدفع'})).toHaveCount(0);
   await row.locator('.pay-button').click();
   await saved(page, 'تم تسجيل الدفعة');
   await expect(row.locator('.pay-button')).toHaveClass(/done/);
@@ -538,16 +546,14 @@ test('a single tap pays a family without prior debt and survives reload', async 
   await expect(row.locator('.pay-button')).toHaveText('دفع');
   await expect(row.locator('.pay-button')).toBeEnabled();
   await row.locator('.pay-button').click();
-  await expect(row).toContainText('الدفعة مسجّلة');
-  await row.locator('.unpaid-button').click();
   await expect(page.getByRole('dialog')).toContainText('55 ₪');
   await button(page,'تراجع').click();
   await expect(row.locator('.pay-button')).toHaveAttribute('aria-pressed','true');
-  await row.locator('.unpaid-button').click();
+  await row.locator('.pay-button').click();
   await button(page,'تأكيد الإلغاء').click();
   await saved(page,'تم إلغاء دفعات هذا الكشف');
   await page.reload();
-  await expect(row.locator('.unpaid-button')).toHaveAttribute('aria-pressed','true');
+  await expect(row.locator('.pay-button')).toHaveAttribute('aria-pressed','false');
   await row.locator('.pay-button').click();
   await saved(page,'تم تسجيل الدفعة');
   await expect(row.locator('.pay-button')).toHaveAttribute('aria-pressed','true');
@@ -955,7 +961,8 @@ test('external water: add independent fills on mobile and pay a single rounded b
   await page.reload();
   const card = page.locator('.family-entry').filter({hasText:name});
   const add = card.getByRole('button',{name:'إضافة تعبئة'});
-  const save = card.getByRole('button',{name:'حفظ التعبئات'});
+  await expect(card.getByRole('button',{name:'حفظ التعبئات'})).toHaveCount(0);
+  const payment = card.locator('.pay-button');
   const total = card.locator('.fill-total .row-amount > bdi');
   const pair = async (n:number,previous:string,current:string) => {
     const suffix = n===1?'':' للتعبئة '+n;
@@ -964,17 +971,16 @@ test('external water: add independent fills on mobile and pay a single rounded b
   };
   await pair(1,'20','20.62');
   await add.click();
-  await expect(save).toBeDisabled();
+  await expect(payment).toBeDisabled();
   await pair(2,'1','0.1');
-  await expect(save).toBeDisabled();
+  await expect(payment).toBeDisabled();
   await pair(2,'1','1.31');
   await expect(card.locator('tr:not(.fill-total) .row-amount > bdi')).toHaveText(['6.20 ₪','3.10 ₪']);
   await expect(total).toHaveText('10 ₪');
   await expect(card.locator('.fill-total')).toContainText('9.30 ₪');
-  await expect(card.locator('.pay-button')).toBeDisabled();
   await expect(button(page,'تصدير Excel')).toBeDisabled();
-  await save.click();
-  await saved(page);
+  await card.getByLabel('القراءة الحالية للتعبئة 2').blur();
+  await expect(page.locator('.reading-notice')).toContainText('تم حفظ القراءة');
   await page.reload();
   await expect(total).toHaveText('10 ₪');
   await expect(card.locator('.payment-choice')).toHaveCount(1);
@@ -989,8 +995,8 @@ test('external water: add independent fills on mobile and pay a single rounded b
   await expect(total).toHaveText('10 ₪');
   await add.click();
   await pair(4,'3','3.01');
-  await save.click();
-  await saved(page);
+  await card.getByLabel('القراءة الحالية للتعبئة 4').press('Enter');
+  await expect(page.locator('.reading-notice')).toContainText('تم حفظ القراءة');
   await page.reload();
   await expect(card.locator('.fill-number')).toHaveCount(4);
   await expect(card.locator('.family-name').first()).toContainText('متبقٍ 7 ₪');

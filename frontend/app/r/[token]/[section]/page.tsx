@@ -69,10 +69,11 @@ function Council({token,section}:{token:string;section:string}){
           </section>
           {families?<section className="card council-table">
             <h2>العائلات · {directory.length}</h2><p className="muted">الرصيد حتى آخر كشف</p>
-            <table className="tbl"><thead><tr><th>اسم العائلة</th><th>الاشتراك</th><th>المتبقي</th></tr></thead>
+            <div className="sheet-scroll" role="region" aria-label="قائمة العائلات" tabIndex={0}>
+            <table><thead><tr><th>اسم العائلة</th><th>الاشتراك</th><th>المتبقي</th></tr></thead>
               <tbody>{directory.map((f,i)=><tr key={i}><td data-label="اسم العائلة">{f.name}</td>
                 <td data-label="الاشتراك">{f.active?'نشط':'متوقف'}</td><td data-label="المتبقي">{cash(f.remaining)}</td></tr>)}</tbody>
-            </table>{!directory.length && <p>لا توجد عائلات مطابقة.</p>}
+            </table></div>{!directory.length && <p>لا توجد عائلات مطابقة.</p>}
           </section>:!p?<p className="card">لا توجد كشوف حتى الآن.</p>:<>
             <section className="card totals council-stats">
               <div>سعر {unit}<bdi>{cash(p.rate)}</bdi></div>
@@ -84,7 +85,8 @@ function Council({token,section}:{token:string;section:string}){
             <section className="card council-table">
               <h2>كشف {water?'الأسبوع':'الشهر'}</h2>
               <p className="muted">المحصّل هو ما سجّله المسؤول للعائلات. يعرض الصندوق المبالغ التي سجّلها المالي عند الاستلام.</p>
-              <table className="tbl"><thead><tr>
+              <div className="sheet-scroll" role="region" aria-label="تفاصيل الكشف" tabIndex={0}>
+              <table><thead><tr>
                 <th>اسم العائلة</th>{water&&<><th>السابقة</th><th>القراءة</th><th>الاستهلاك</th></>}
                 <th>المبلغ</th><th>دين سابق</th><th>التعديل</th><th>المدفوع</th><th>المتبقي</th><th>الحالة</th>
               </tr></thead><tbody>{shown.map((r,i)=>{
@@ -105,7 +107,7 @@ function Council({token,section}:{token:string;section:string}){
                   <td data-label="المتبقي">{cash(r.remaining)}</td><td data-label="الحالة"><b className={state==='دفع'?'inc':state==='لم يدفع'?'exp':'muted'}>{state}</b></td>
                   </tr>
                 </Fragment>;
-              })}</tbody></table>{!shown.length && <p>لا توجد عائلات مطابقة.</p>}
+              })}</tbody></table></div>{!shown.length && <p>لا توجد عائلات مطابقة.</p>}
             </section>
           </>}
         </>}

@@ -3,6 +3,7 @@ import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { money } from '@/lib/format';
 import { base, path, sum, type Period, type Charge, type Run } from '@/lib/operations';
+import { measure, patchRow, readingsOf, useReadingDrafts, type Reading, type ReadingDraft } from './useReadingDrafts';
 import type { Post } from './DepartmentPanel';
 
 type Unit = Period['unit'];
@@ -174,6 +175,7 @@ type Props = {
   post: Post;
   error: string;
   onDraft?: (v: boolean) => void;
+  onReadingSaved: (row: Charge) => void;
   familyActions: (id: number) => React.ReactNode;
   picker: React.ReactNode;
   add: React.ReactNode;
@@ -187,19 +189,15 @@ function state(r: Charge) {
   if (!Number(r.remaining)) return 'zero';
   return Number(r.paid) > 0 ? 'partial' : 'unpaid';
 }
-type Reading = { previous: string; current: string };
-type ReadingDraft = { readings: Reading[]; source: Charge; rate: string };
-function readingsOf(r: Charge): Reading[] {
-  return r.fills?.length
-    ? r.fills.map(x => ({previous:x.previous_reading, current:x.current_reading}))
-    : [{previous:r.previous_reading ?? '', current:r.current_reading ?? ''}];
-}
-function measure({previous,current}: Reading) {
-  const ticks = Math.round(Number(current)*1000) - Math.round(Number(previous)*1000);
-  const valid = ticks >= 0 && [previous,current].every(value =>
-    value !== '' && Number(value) >= 0 && Number(value) <= 1e10 &&
-    Number(Number(value).toFixed(3)) === Number(value));
-  return {previous,current,ticks,valid};
+export function SheetScroll({children}: {children: React.ReactNode}) {
+  return (
+    <>
+      <div className="sheet-swipe" aria-hidden="true">↔ اسحب الجدول لعرض باقي الأعمدة</div>
+      <div className="sheet-scroll" role="region" aria-label="جدول العائلات" tabIndex={0}>
+        {children}
+      </div>
+    </>
+  );
 }
 
 // Meter ticks times tariff cents have five decimal places.
@@ -221,6 +219,7 @@ export function PeriodPanel({
   post,
   error,
   onDraft,
+  onReadingSaved,
   familyActions,
   picker,
   add,
@@ -232,7 +231,7 @@ export function PeriodPanel({
     [correct, allow] = useState(false);
   const [paying, pay] = useState<Charge | null>(null);
   const [undoing, undo] = useState<Charge | null>(null);
-  const [drafts, edit] = useState<Record<number, ReadingDraft>>({});
+  const {drafts, savedId, edit, flush, beforePayment} = useReadingDrafts(p.rate, onReadingSaved);
   const open = p.status === 'open',
     editable = open || (admin && correct);
   const visible = rows.filter(
@@ -248,6 +247,8 @@ export function PeriodPanel({
   const pending = Object.keys(drafts).length;
   const [changingPrice, setChangingPrice] = useState(false);
   const hasDraft = !!pending || changingPrice;
+  const saving = Object.values(drafts).some(d => d?.saving);
+  const failed = Object.values(drafts).some(d => d?.error);
   useEffect(() => {
     onDraft?.(hasDraft);
     if (!hasDraft) return;
@@ -329,22 +330,20 @@ export function PeriodPanel({
             </label>
           </div>
         )}
-        {!!pending && (
-          <div className="sheet-pending">
-            <span>قراءات غير محفوظة ({pending})</span>
-            {visible.length < rows.length && (
-              <button
-                className="text-action"
-                onClick={() => {
-                  find('');
-                  select('');
-                }}
-              >
-                عرض الكل
-              </button>
+        {!services && (
+          <div className={'reading-notice' + (failed ? ' exp' : '')}>
+            <span aria-live="polite">
+              {failed ? 'تعذّر حفظ بعض القراءات. راجع الحقول المعلّمة.' :
+               saving ? 'جارٍ حفظ القراءة…' :
+               pending ? 'تُحفظ القراءة تلقائيًا بعد إكمال الحقول.' :
+               savedId ? '✓ تم حفظ القراءة' : 'تُحفظ القراءة عند مغادرة الحقل.'}
+            </span>
+            {!!pending && visible.length < rows.length && (
+              <button className="text-action" onClick={() => {find('');select('');}}>عرض الكل</button>
             )}
           </div>
         )}
+        <SheetScroll>
         <table
           className={'collection-table ' + (services ? 'monthly' : p.department === 'water_external' ? 'weekly external' : 'weekly')}
           aria-label={'كشف ' + periodName}
@@ -355,21 +354,16 @@ export function PeriodPanel({
               key={r.id}
               {...{ r, p, services, editable, busy: busy || changingPrice, manager, run, post }}
               familyActions={familyActions}
-              pay={() => pay(r)}
-              undo={() => undo(r)}
+              pay={pay}
+              undo={undo}
               draft={drafts[r.id]}
-              update={(readings) =>
-                edit(prev => {
-                  const next = { ...prev };
-                  const source = prev[r.id]?.source ?? r;
-                  if (!readings || JSON.stringify(readings) === JSON.stringify(readingsOf(source))) delete next[r.id];
-                  else next[r.id] = { readings, source, rate:prev[r.id]?.rate ?? p.rate };
-                  return next;
-                })
-              }
+              update={readings => edit(r, readings)}
+              flush={() => flush(r)}
+              beforePayment={() => beforePayment(r)}
             />
           ))}
         </table>
+        </SheetScroll>
         {!visible.length && (
           <p className="sheet-start">
             {rows.length
@@ -451,12 +445,16 @@ function FamilyRow({
   familyActions,
   draft,
   update,
+  flush,
+  beforePayment,
 }: Pick<Props, 'services' | 'busy' | 'manager' | 'run' | 'post' | 'familyActions'> & {
   r: Charge;
   p: Period;
   editable: boolean;
-  pay: () => void;
-  undo: () => void;
+  pay: (row: Charge) => void;
+  undo: (row: Charge) => void;
+  flush: () => Promise<Charge | null>;
+  beforePayment: () => Promise<Charge | null>;
   draft?: ReadingDraft;
   update: (readings: Reading[] | null) => void;
 }) {
@@ -464,9 +462,8 @@ function FamilyRow({
   const [hint, setHint] = useState('');
   const external = p.department === 'water_external';
   const readings = draft?.readings ?? readingsOf(r);
-  const source = draft?.source ?? r;
   const dirty = !!draft;
-  const multiple = external && (readings.length > 1 || (source.fills?.length ?? 0) > 1);
+  const multiple = external && readings.length > 1;
   const reset = () => update(null);
   useEffect(() => setHint(''), [r.paid, r.remaining, draft]);
   const measured = readings.map(measure);
@@ -483,60 +480,47 @@ function FamilyRow({
     paid = settled(r);
   const canPay = editable && !dirty && due > 0;
   const partial = !paid && Number(r.paid) > 0;
-  const choosePaid = () => {
-    if (!canPay) {
-      setHint(paid ? 'الدفعة مسجّلة' : missing(r) ? 'أدخل القراءة أولًا' : 'لا يوجد مبلغ مستحق');
-      return;
-    }
-    if (past || due > 1e7) return pay();
-    void post(path(r) + '/payment', {
-      allocation: 'full', amount: due, expected_remaining: r.remaining,
-      expected_previous: r.previous_remaining,
-    }, 'تم تسجيل الدفعة');
+  const paying = useRef(false);
+  const choosePaid = async () => {
+    if (paying.current || busy || !editable) return;
+    paying.current = true;
+    try {
+      const row = await beforePayment();
+      if (!row) return;
+      if (settled(row)) return undo(row);
+      const remaining = Number(row.remaining);
+      if (!remaining) {
+        setHint(missing(row) ? 'أدخل القراءة أولًا' : 'لا يوجد مبلغ مستحق');
+        return;
+      }
+      if (Number(row.previous_remaining) || remaining > 1e7) return pay(row);
+      await post(path(row) + '/payment', {
+        allocation: 'full', amount: remaining, expected_remaining: row.remaining,
+        expected_previous: row.previous_remaining,
+      }, 'تم تسجيل الدفعة');
+    } finally { paying.current = false; }
   };
-  const save = async (note: string) => {
-    if (!services && !valid) return;
-    const ok = await run(() =>
-      api(path(r), {
-        method: 'PATCH',
-        body: {
-          current_reading: services ? null : Number(readings[0].current),
-          ...(external ? {
-            previous_reading: Number(readings[0].previous),
-            expected_fills: source.fill_version,
-            extra_readings: readings.slice(1).map(x => ({
-              previous_reading:Number(x.previous),current_reading:Number(x.current),
-            })),
-          } : {}),
-          expected_previous: source.previous_reading,
-          expected_rate: draft?.rate ?? p.rate,
-          note,
-          expected_reading: source.current_reading,
-          expected_note: source.note,
-        },
-      })
-    );
-    if (ok) reset();
+  const saveNote = (note: string) => run(() => patchRow({source:r, rate:p.rate, readings:readingsOf(r)}, note));
+  const removeReading = (index: number) => {
+    if (index < (r.fills?.length ?? 0) && !confirm('إزالة هذه التعبئة وإعادة حساب المجموع؟')) return;
+    update(readings.filter((_, i) => i !== index));
+    void flush();
   };
   const paymentCell = (
     <td className="row-payment">
       <div className="payment-choice" role="group" aria-label={'الدفع لعائلة ' + r.family_name}>
         <button type="button" className={'pay-button' + (paid ? ' done' : '')}
-          aria-pressed={paid} disabled={!editable || dirty || busy} onClick={choosePaid}>
-          {paid && <Check size={14} aria-hidden />}دفع
-        </button>
-        <button type="button" className="unpaid-button"
-          aria-pressed={!paid && !partial && (due > 0 || missing(r))}
-          disabled={!editable || dirty || busy}
-          onClick={() => Number(r.paid) > 0 ? undo() : setHint('لا توجد دفعة مسجّلة')}>
-          لم يدفع
+          aria-pressed={paid ? true : partial ? 'mixed' : false}
+          title={paid ? 'إلغاء دفعات هذا الكشف' : partial ? 'دفع المتبقي' : 'تسجيل الدفع'}
+          disabled={!editable || busy || (dirty && !valid) || !!draft?.error} onClick={choosePaid}>
+          {paid && <Check size={16} aria-hidden />}دفع
         </button>
       </div>
       {partial && <small className="part-paid">دفع جزئي · {money(Number(r.paid))}</small>}
       {!paid && !due && !missing(r) && <small>لا مستحق</small>}
       {hint && <small className="muted" aria-live="polite">{hint}</small>}
       {canPay && (paid || missing(r)) && (
-        <button className="text-action pay-link" disabled={busy} onClick={pay}>
+        <button className="text-action pay-link" disabled={busy} onClick={() => pay(r)}>
           سداد الدين
         </button>
       )}
@@ -573,6 +557,7 @@ function FamilyRow({
                       aria-label={'القراءة السابقة' + label}
                       min="0" max="10000000000" step=".001" required placeholder="السابقة" disabled={busy}
                       value={previous} onChange={e => change(index,{previous:e.target.value})}
+                      onBlur={() => { void flush(); }}
                       onKeyDown={e => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
@@ -583,24 +568,19 @@ function FamilyRow({
                 </td>
                 <td className="new-reading">
                   {editable ? (
-                    <form onSubmit={e => {
-                      e.preventDefault();
-                      if (valid && dirty && !busy) void save(r.note);
-                    }}>
-                      <input type="number" lang="en" inputMode="decimal" aria-label={'القراءة الحالية' + label}
-                        className="input" min={Number(previous)} step=".001" max="10000000000" value={current}
-                        required placeholder="أدخل" disabled={busy}
-                        onChange={e => change(index,{current:e.target.value})} />
-                      {dirty && !multiple && (
-                        <div className="reading-save">
-                          <button className="text-action" disabled={!valid || busy}>حفظ</button>
-                          <button type="button" className="text-action" disabled={busy}
-                            aria-label="تراجع عن القراءة" onClick={reset}><X size={15} /></button>
-                        </div>
-                      )}
-                    </form>
+                    <input type="number" lang="en" inputMode="decimal" aria-label={'القراءة الحالية' + label}
+                      className="input" min={Number(previous)} step=".001" max="10000000000" value={current}
+                      required placeholder="أدخل" disabled={busy}
+                      onChange={e => change(index,{current:e.target.value})}
+                      onBlur={() => { void flush(); }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }} />
                   ) : current || '—'}
-                  {dirty && !complete && (current || previous) && <small className="exp">{problem}</small>}
+                  {dirty && !complete && <small className="exp">{problem}</small>}
                 </td>
                 <td className="used-units">{complete ? usage / 1000 : '—'}</td>
                 <td className="row-rate" data-unit={unitName[p.unit]}>{money(Number(p.rate))}</td>
@@ -614,7 +594,7 @@ function FamilyRow({
                 {editable && measured.length > 1 && (
                   <button className="text-action fill-remove" type="button" disabled={busy}
                     aria-label={'إزالة التعبئة ' + (index+1)}
-                    onClick={() => update(readings.filter((_,i)=>i !== index))}>
+                    onClick={() => removeReading(index)}>
                     <X size={14} aria-hidden /> إزالة
                   </button>
                 )}
@@ -643,12 +623,20 @@ function FamilyRow({
               <button className="btn sm ghost fill-add" type="button" disabled={busy} onClick={addReading}>
                 <Plus size={16} aria-hidden /> إضافة تعبئة
               </button>
-              {multiple && dirty && (
-                <>
-                  <button className="btn sm gold" disabled={busy || !valid} onClick={() => void save(r.note)}>حفظ التعبئات</button>
-                  <button className="text-action" disabled={busy} onClick={reset}>تراجع</button>
-                </>
+            </div>
+          </td>
+        </tr>
+      )}
+      {dirty && !draft.saving && (!valid || draft.error) && (
+        <tr className="reading-error">
+          <td colSpan={7}>
+            <div className="sheet-inline actions">
+              {draft.error && <span className="exp" role="alert">{draft.error}</span>}
+              {draft.error && valid && (
+                <button type="button" className="text-action" disabled={busy}
+                  onClick={() => void flush()}>إعادة المحاولة</button>
               )}
+              <button type="button" className="text-action" disabled={busy} onClick={reset}>تراجع</button>
             </div>
           </td>
         </tr>
@@ -656,6 +644,7 @@ function FamilyRow({
       {more && (
         <tr>
           <td colSpan={services ? 3 : 7} className="entry-extra">
+            <div className="sheet-inline">
             {familyActions(r.family_id)}
             <div className="period-context">
               <span>السابق {money(Number(r.previous_due))}</span>
@@ -664,9 +653,12 @@ function FamilyRow({
               <strong>المتبقي {money(due)}</strong>
             </div>
             {canPay && (
-              <button className="btn sm ghost" disabled={busy} onClick={pay}>
+              <button className="btn sm ghost" disabled={busy} onClick={() => pay(r)}>
                 تسجيل مبلغ آخر
               </button>
+            )}
+            {editable && partial && !dirty && (
+              <button className="text-action" disabled={busy} onClick={() => undo(r)}>إلغاء الدفعات الجزئية</button>
             )}
             {editable ? (
               <>
@@ -675,14 +667,14 @@ function FamilyRow({
                   key={r.note}
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void save(String(new FormData(e.currentTarget).get('note') || ''));
+                    void saveNote(String(new FormData(e.currentTarget).get('note') || ''));
                   }}
                 >
                   <label>
                     ملاحظات
                     <input className="input" name="note" maxLength={300} defaultValue={r.note} />
                   </label>
-                  <button className="btn sm ghost" disabled={busy || (!services && !valid)}>
+                  <button className="btn sm ghost" disabled={busy || dirty || (!services && !valid)}>
                     حفظ التغييرات
                   </button>
                 </form>
@@ -742,6 +734,7 @@ function FamilyRow({
             ) : (
               r.note
             )}
+            </div>
           </td>
         </tr>
       )}
@@ -768,7 +761,7 @@ function UnpaidDialog({ row, busy, run, close, error }: Pick<Props,'busy'|'run'|
   return (
     <dialog className="pay-dialog family-dialog" ref={ref} aria-labelledby="unpaid-title"
       onCancel={e => {e.preventDefault(); if (!busy) close();}}>
-      <h3 id="unpaid-title">تغيير الحالة إلى «لم يدفع»؟</h3>
+      <h3 id="unpaid-title">إلغاء دفعات هذا الكشف؟</h3>
       <p>{row.family_name}</p>
       <p>سيتم إلغاء دفعات العائلة في هذا الكشف فقط، ومجموعها <strong>{money(Number(row.paid))}</strong>.</p>
       {attempted && error && <p className="alert err" role="alert">{error}</p>}
