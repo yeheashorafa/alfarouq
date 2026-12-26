@@ -171,10 +171,11 @@
 .debt-page .head,.debt-page p,.debt-record dl,.debt-record dd{margin:0}
 .debt-page .head,.debt-head,.debt-record li,.debt-page h2,.debt-search{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .debt-page .head,.debt-head,.debt-record li{justify-content:space-between}
-.debt-head>div{flex:1;min-width:140px}
+.debt-head>div:first-child{flex:1;min-width:140px}
+.debt-head .actions{align-items:center}
 .debt-search input{flex:2 1 240px}
 .debt-search select{flex:1 1 140px}
-.debt-amounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.debt-amounts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .debt-amounts>div{border-radius:10px;padding:12px;background:var(--bg);text-align:center}
 .debt-amounts dt{font-size:14px;color:var(--muted)}
 .debt-amounts dd{font-size:20px;font-weight:700}
@@ -199,6 +200,7 @@
 .debt-dialog input[type=number]{direction:ltr;text-align:right}
 .side{overflow-y:auto}
 @media(max-width:520px){
+  .debt-amounts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .debt-amounts>div{padding:9px 4px}
   .debt-amounts dt{font-size:12px}
   .debt-amounts dd{font-size:16px}

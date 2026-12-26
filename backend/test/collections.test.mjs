@@ -986,3 +986,246 @@ test('confirm a similar debt deduction explicitly, bind to latest matching ID an
   await request(admin,url,{...approved,expected_remaining:'200.00',request_id:randomUUID()},409);
   assert.equal((await request(admin,path)).debts.find(x=>x.id===id).remaining,'200.00');
 });
+
+test('debt increases enforce roles, validation, idempotency, similar confirmation, concurrency, undo and privacy', async () => {
+  const path = '/admin/debts';
+  const ext = 'water_external_debt_check';
+  await request(admin,'/admin/users',{role:'water_external',name:'خارجي',username:ext,password},201);
+  await request(ext,'/auth/login',{username:ext,password});
+  const before = await request(admin,'/admin/summary');
+  const beforeFinance = await request(finance,'/admin/summary');
+  const beforeEditor = await request('editor','/admin/summary');
+  const families = await request(admin,root+service+'/families');
+  const sheets = await request(admin,root+water+'/periods');
+
+  const origin = {name:'أبو طارق',reason:'إصلاح خزان رئيسي',amount:500,date:'2026-03-01',request_id:randomUUID()};
+  const {id} = await request(admin,path,origin,201);
+  const other = await request(admin,path,{...origin,name:'حساب آخر',request_id:randomUUID()},201);
+  const incUrl = path+'/'+id+'/increases';
+  const dedUrl = path+'/'+id+'/deductions';
+  const get = async (targetId=id) => (await request(admin,path)).debts.find(d=>d.id===targetId);
+
+  const first = {amount:150.5,date:'2026-03-05',reason:'قطع غيار إضافية',request_id:randomUUID(),expected_remaining:'500.00'};
+  // Permissions for every non-admin role on POST increase and DELETE increase
+  for (const [role,code] of [['guest',401],[finance,403],['editor',403],[service,403],[water,403],[ext,403]]) {
+    await request(role,incUrl,first,code);
+    await request(role,incUrl+'/1',{confirm:true,version:(await get()).version},code,'DELETE');
+  }
+  // Invalid inputs
+  for (const invalid of [
+    {reason:''},{reason:'   '},{reason:'أ'.repeat(301)},{reason:123},
+    {amount:0},{amount:-10},{amount:0.001},{amount:1e7+1},
+    {date:'2026-02-28'},{date:'2026-02-29'},{request_id:'not-a-uuid'},
+  ]) await request(admin,incUrl,{...first,...invalid},400);
+  await request(admin,path+'/0/increases',first,400);
+  await request(admin,path+'/999999/increases',first,404);
+  // Stale expected_remaining
+  await request(admin,incUrl,{...first,expected_remaining:'499.00'},409);
+  await request(admin,incUrl,{...first,expected_remaining:undefined},409);
+  // Exceeding maximum total allowed by validation.js (1e7)
+  const huge = await request(admin,path,{name:'سقف',reason:'اختبار سقف',amount:9999999.5,date:'2026-03-01',request_id:randomUUID()},201);
+  await request(admin,path+'/'+huge.id+'/increases',{
+    amount:0.51,date:'2026-03-02',reason:'تجاوز الحد',request_id:randomUUID(),expected_remaining:'9999999.50'
+  },400);
+  await request(admin,path+'/'+huge.id+'/increases',{
+    amount:0.5,date:'2026-03-02',reason:'عند الحد تمامًا',request_id:randomUUID(),expected_remaining:'9999999.50'
+  },201);
+  assert.equal((await get(huge.id)).amount,'10000000.00');
+  await request(admin,path+'/'+huge.id,{confirm:true,version:(await get(huge.id)).version},200,'DELETE');
+
+  // Create increase, verify GET /debts fields and idempotent retry + 409 on diff
+  const preIncreaseVersion = (await get()).version;
+  const inc1 = await request(admin,incUrl,first,201);
+  assert.equal((await request(admin,incUrl,first,201)).id,inc1.id);
+  await request(admin,incUrl,{...first,amount:151},409);
+  await request(admin,incUrl,{...first,reason:'سبب مختلف'},409);
+  await request(admin,path+'/'+other.id+'/increases',{...first,expected_remaining:'500.00'},409);
+
+  const afterInc1 = await get();
+  assert.equal(afterInc1.original_amount,'500.00');
+  assert.equal(afterInc1.amount,'650.50');
+  assert.equal(afterInc1.remaining,'650.50');
+  assert.equal(afterInc1.increases.length,1);
+  assert.equal(afterInc1.increases[0].id,inc1.id);
+  assert.equal(afterInc1.increases[0].amount,'150.50');
+  assert.equal(afterInc1.increases[0].date,'2026-03-05');
+  assert.equal(afterInc1.increases[0].reason,'قطع غيار إضافية');
+  assert.equal(afterInc1.increases[0].author,'مدير');
+  assert.notEqual(afterInc1.version,preIncreaseVersion);
+
+  // Pending delete confirmation with pre-increase version becomes stale (409)
+  await request(admin,path+'/'+id,{confirm:true,version:preIncreaseVersion},409,'DELETE');
+
+  // Delayed retry of original POST /debts after an increase returns same id; altered amount gets 409
+  assert.equal((await request(admin,path,origin,201)).id,id);
+  await request(admin,path,{...origin,amount:650.5},409);
+
+  // Similar increase (same amount & date) requires confirm_similar_id bound to latest matching id
+  const similar = {amount:150.5,date:'2026-03-05',reason:'دفعة ثانية نفس اليوم',request_id:randomUUID(),expected_remaining:'650.50'};
+  await request(admin,incUrl,similar,409);
+  const confirmedSimilar = {...similar,confirm_similar_id:inc1.id};
+  const inc2 = await request(admin,incUrl,confirmedSimilar,201);
+  assert.equal((await request(admin,incUrl,confirmedSimilar,201)).id,inc2.id);
+  assert.equal((await get()).amount,'801.00');
+  assert.equal((await get()).original_amount,'500.00');
+
+  // Concurrent increase and deduction with same expected_remaining: exactly one 201 and one 409
+  const send = async (url,body) => {
+    const res = await fetch(base+url,{method:'POST',headers:{cookie:sessions[admin],'content-type':'application/json'},body:JSON.stringify(body)});
+    await res.json();
+    return res.status;
+  };
+  const [incStatus,dedStatus] = await Promise.all([
+    send(incUrl,{amount:99,date:'2026-03-06',reason:'زيادة متزامنة',request_id:randomUUID(),expected_remaining:'801.00'}),
+    send(dedUrl,{category:'water',amount:100,date:'2026-03-06',reason:'خصم متزامن',request_id:randomUUID(),expected_remaining:'801.00'}),
+  ]);
+  assert.deepEqual([incStatus,dedStatus].sort(),[201,409]);
+  const postRace = await get();
+  if (incStatus===201) {
+    assert.deepEqual([postRace.original_amount,postRace.amount,postRace.remaining],['500.00','900.00','900.00']);
+  } else {
+    assert.deepEqual([postRace.original_amount,postRace.amount,postRace.remaining],['500.00','801.00','701.00']);
+  }
+
+  // Settle the debt completely, then increase the settled debt (reopens it)
+  await request(admin,dedUrl,{
+    category:'services',amount:Number(postRace.remaining),date:'2026-03-10',
+    reason:'تسديد كامل',request_id:randomUUID(),expected_remaining:postRace.remaining
+  },201);
+  const settled = await get();
+  assert.equal(settled.remaining,'0.00');
+
+  // Undoing an increase when remaining would become negative must be refused (409)
+  await request(admin,incUrl+'/'+inc1.id,{confirm:true,version:settled.version},409,'DELETE');
+  assert.equal((await get()).remaining,'0.00');
+
+  // Increase on a settled debt succeeds with expected_remaining='0.00'
+  const reopenReq = {amount:75,date:'2026-03-11',reason:'شراء مستلزمات بعد التسديد',request_id:randomUUID(),expected_remaining:'0.00'};
+  const incReopen = await request(admin,incUrl,reopenReq,201);
+  const reopened = await get();
+  assert.equal(reopened.remaining,'75.00');
+  assert.equal(reopened.original_amount,'500.00');
+
+  // Undo the reopen increase: check invalid body, wrong debt, stale version, success, and retired request_id
+  for (const body of [{},{confirm:true},{version:reopened.version}])
+    await request(admin,incUrl+'/'+incReopen.id,body,400,'DELETE');
+  await request(admin,path+'/'+other.id+'/increases/'+incReopen.id,{confirm:true,version:(await get(other.id)).version},404,'DELETE');
+  await request(admin,incUrl+'/'+incReopen.id,{confirm:true,version:settled.version},409,'DELETE');
+  await request(admin,incUrl+'/'+incReopen.id,{confirm:true,version:reopened.version},200,'DELETE');
+  assert.equal((await get()).remaining,'0.00');
+  await request(admin,incUrl+'/'+incReopen.id,{confirm:true,version:(await get()).version},404,'DELETE');
+  await request(admin,incUrl,reopenReq,409); // delayed retry cannot recreate undone increase
+
+  // Retry original POST /debts still works after increases & undo
+  assert.equal((await request(admin,path,origin,201)).id,id);
+
+  // Delete whole debt after increases, verify clean removal and delayed retries blocked
+  const finalBeforeDelete = await get();
+  await request(admin,path+'/'+id,{confirm:true,version:finalBeforeDelete.version},200,'DELETE');
+  assert.equal(await get(),undefined);
+  await request(admin,path,origin,409);
+  await request(admin,incUrl,{...first,request_id:randomUUID(),expected_remaining:'0.00'},404);
+  const snapshot = await db.snapshot();
+  assert.ok(!snapshot.data.audit_log.some(r => r.action==='debt_increased' && JSON.parse(r.details).debt_id===id));
+
+  // Cleanup other debt
+  await request(admin,path+'/'+other.id,{confirm:true,version:(await get(other.id)).version},200,'DELETE');
+
+  // Cash totals, collections, dashboards, activity feeds, finance/editor/public views remain untouched & private
+  assert.deepEqual(await request(admin,root+service+'/families'),families);
+  assert.deepEqual(await request(admin,root+water+'/periods'),sheets);
+  const after = await request(admin,'/admin/summary');
+  const afterFinance = await request(finance,'/admin/summary');
+  const afterEditor = await request('editor','/admin/summary');
+  const afterPublic = await request('guest','/public/'+before.token);
+  for (const key of ['balance','income','expense','count','buckets','monthly','movements','payers'])
+    assert.deepEqual(after[key],before[key]);
+  assert.deepEqual(after.auditGroups,before.auditGroups);
+  assert.deepEqual(afterFinance.auditGroups,beforeFinance.auditGroups);
+  assert.deepEqual(afterEditor.audit,beforeEditor.audit);
+  for (const data of [after,afterFinance,afterEditor,afterPublic]) {
+    const serialized = JSON.stringify(data);
+    for (const secret of ['debt_increased','increase_deleted',first.reason,similar.reason,reopenReq.reason,first.request_id,reopenReq.request_id])
+      assert.ok(!serialized.includes(secret),'leaked '+secret);
+  }
+});
+
+test('debt writes do not lock audit_log against unrelated inserts and stay fresh under REPEATABLE READ', async () => {
+  const path = '/admin/debts';
+  const origin = {name:'قفل سجل',reason:'اختبار عدم حجب التدقيق',amount:200,date:'2026-04-01',request_id:randomUUID()};
+  const {id} = await request(admin,path,origin,201);
+  const {DB_HOST:host,DB_PORT:port,DB_USER:user,DB_PASSWORD:pwd,DB_NAME:database} = isolated.env;
+  const connect = () => mysql.createConnection({host,port:Number(port),user,password:pwd,database,allowPublicKeyRetrieval:true});
+  const c1 = await connect();
+  const c2 = await connect();
+  try {
+    await c1.query('SET SESSION innodb_lock_wait_timeout = 2');
+    await c2.query('SET SESSION innodb_lock_wait_timeout = 2');
+    const [[fin]] = await c1.execute('SELECT id FROM users WHERE username=?',[finance]);
+    const [[adm]] = await c1.execute('SELECT id FROM users WHERE username=?',[admin]);
+
+    // 1. Hold an uncommitted unrelated audit_log insert (by another user so users.id FK doesn't collide);
+    // real HTTP debt writes must not block on audit_log.
+    await c1.beginTransaction();
+    await c1.execute("INSERT INTO audit_log(user_id,action,details) VALUES (?,'add','unrelated open audit row')",[fin.id]);
+    const timed = async (url, method, body) => {
+      const res = await fetch(base + url, {
+        method, signal: AbortSignal.timeout(3000),
+        headers: {cookie: sessions[admin], 'content-type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+      return {status: res.status, data: await res.json()};
+    };
+    const inc = await timed(path+'/'+id+'/increases', 'POST', {
+      amount: 40, date: '2026-04-02', reason: 'زيادة دون قفل سجل التدقيق',
+      request_id: randomUUID(), expected_remaining: '200.00',
+    });
+    assert.equal(inc.status, 201);
+    const replayRes = await timed(path, 'POST', origin);
+    assert.equal(replayRes.status, 201);
+    assert.equal(replayRes.data.id, id);
+    const current = (await request(admin,path)).debts.find(d => d.id === id);
+    const undo = await timed(path+'/'+id+'/increases/'+inc.data.id, 'DELETE', {confirm: true, version: current.version});
+    assert.equal(undo.status, 200);
+    await c1.rollback();
+
+    // 2. Under REPEATABLE READ, locking the parent debt + reading audit_log without FOR UPDATE
+    // neither blocks an unrelated audit_log insert nor leaves a waiting writer with a stale snapshot.
+    await c1.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await c1.beginTransaction();
+    await c1.execute("SELECT id FROM users WHERE id=? AND role='admin' FOR UPDATE",[adm.id]);
+    const [[locked]] = await c1.execute('SELECT amount,paid_on FROM building_debts WHERE id=? FOR UPDATE',[id]);
+    assert.equal(locked.amount,'200.00');
+    await c1.execute("SELECT id,user_id,details FROM audit_log WHERE action='debt_increased' ORDER BY id DESC");
+
+    // Unrelated audit_log insert runs immediately while c1 holds the debt lock and open transaction.
+    await c2.beginTransaction();
+    await c2.execute("INSERT INTO audit_log(user_id,action,details) VALUES (?,'add','unrelated concurrent audit')",[fin.id]);
+    await c2.rollback();
+
+    // A competing writer under REPEATABLE READ waits on building_debts FOR UPDATE (no earlier non-locking read),
+    // then must see both c1's updated amount and its committed debt_increased row.
+    await c2.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await c2.beginTransaction();
+    const waiter = c2.execute('SELECT amount,paid_on FROM building_debts WHERE id=? FOR UPDATE',[id]);
+    const commitKey = randomUUID();
+    const details = JSON.stringify({debt_id:id,request_id:commitKey,amount:'50.00',date:'2026-04-03',reason:'تحديث متزامن'});
+    await c1.execute('UPDATE building_debts SET amount=? WHERE id=?',['250.00',id]);
+    await c1.execute("INSERT INTO audit_log(user_id,action,details) VALUES (?,'debt_increased',?)",[adm.id,details]);
+    await c1.commit();
+
+    const [[afterWait]] = await waiter;
+    assert.equal(afterWait.amount,'250.00');
+    const [seen] = await c2.execute("SELECT details FROM audit_log WHERE action='debt_increased' ORDER BY id DESC");
+    assert.ok(seen.some(r => JSON.parse(r.details).request_id === commitKey));
+    await c2.rollback();
+
+    // Clean up test debt
+    const latest = (await request(admin,path)).debts.find(d => d.id === id);
+    await request(admin,path+'/'+id,{confirm:true,version:latest.version},200,'DELETE');
+  } finally {
+    await c1.rollback().catch(() => {});
+    await c2.rollback().catch(() => {});
+    await Promise.all([c1.end(), c2.end()]);
+  }
+});
