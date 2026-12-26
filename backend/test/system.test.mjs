@@ -101,10 +101,13 @@ test(
         note:'استلام منفصل من المسؤول',request_id:randomUUID()};
       await req('admin/transactions',manual);
       const post = await req('admin/news',{title:'اختبار الحفظ',body:'خبر بعد الاستعادة',kind:'news',request_id:randomUUID()});
-      const debt = await req('admin/debts',{name:'محمد',reason:'صيانة',date:'2026-12-01',amount:500,request_id:randomUUID()});
+      const debtReq = {name:'محمد',reason:'صيانة',date:'2026-12-01',amount:500,request_id:randomUUID()};
+      const debt = await req('admin/debts',debtReq);
       await req('admin/debts/'+debt.id+'/deductions',{
         category:'services',date:'2026-12-02',amount:50,expected_remaining:'500.00',request_id:randomUUID()
       });
+      const incReq = {date:'2026-12-03',amount:125.5,reason:'صيانة إضافية للمضخة',expected_remaining:'450.00',request_id:randomUUID()};
+      const inc = await req('admin/debts/'+debt.id+'/increases',incReq);
       await req('building/services/finish-trial',{confirm:true,department:'services'});
       await req('building/water_external/families',{name:'تعبئات الاستعادة'});
       const outside = await req('building/water_external/periods',{starts:'2026-12-03',rate:10});
@@ -135,8 +138,18 @@ test(
         await req('admin/transactions',manual);
         if (checkNews) {
           const [record] = (await req('admin/debts')).debts;
-          assert.equal(record.remaining,'450.00');
+          assert.equal(record.original_amount,'500.00');
+          assert.equal(record.amount,'625.50');
+          assert.equal(record.remaining,'575.50');
           assert.equal(record.deductions[0].category,'services');
+          assert.equal(record.increases.length,1);
+          assert.equal(record.increases[0].id,inc.id);
+          assert.equal(record.increases[0].amount,'125.50');
+          assert.equal(record.increases[0].date,'2026-12-03');
+          assert.equal(record.increases[0].reason,'صيانة إضافية للمضخة');
+          assert.equal(record.increases[0].author,env.ADMIN_NAME);
+          assert.equal((await req('admin/debts',debtReq)).id,debt.id);
+          assert.equal((await req('admin/debts/'+debt.id+'/increases',incReq)).id,inc.id);
           const published = (await req('news')).items;
           assert.equal(published.length,1);
           assert.equal(published[0].id,post.id);
@@ -145,6 +158,8 @@ test(
         const summary = await req('admin/summary');
         assert.equal(summary.count, 1);
         assert.equal(summary.balance, 45.5);
+        assert.ok(!JSON.stringify(summary).includes('debt_increased'));
+        assert.ok(!JSON.stringify(summary).includes(incReq.reason));
         const sheet = await req('admin/transactions.xlsx');
         assert.equal(sheet[1].values[3], '45.5');
       };
@@ -168,6 +183,9 @@ test(
       await assert.rejects(run(process.execPath, restore, { env: fresh }), /Specify backup/);
       const result = await run(process.execPath, restore, { env: dest });
       assert.match(result.stdout, /Restore verified/);
+      const checkOut = await run(process.execPath, ['scripts/integrity.js', '--backup=' + file], { env: dest });
+      assert.match(checkOut.stdout, /"ok": true/);
+      assert.match(checkOut.stdout, /Matching backup:/);
       await assert.rejects(run(process.execPath, restore, { env: dest }), /empty database/);
       stop = await boot({...dest, DB_AUTO_MIGRATE:'false'});
       const oldSession = await fetch(origin + '/api/auth/me', {headers:{cookie}});

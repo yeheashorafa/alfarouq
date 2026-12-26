@@ -948,6 +948,143 @@ test('admin previews, cancels and confirms a deduction undo and a whole debt rem
   await expect(card).toHaveCount(0);
 });
 
+test('admin increases an open and settled debt, checks history, undoes an increase and deletes on mobile and desktop', async ({page}) => {
+  test.setTimeout(120000);
+  await login(page,'admin');
+  const summary = async () => (await page.request.get('/api/admin/summary')).json();
+  const before = await summary();
+  const path = '/api/admin/debts';
+  const created = await page.request.post(path,{
+    data:{name:'أبو رائد',reason:'شراء كابل كهرباء',date:'2026-04-01',amount:400,request_id:randomUUID()}
+  });
+  expect(created.status()).toBe(201);
+  const {id} = await created.json();
+  await page.goto('/admin/debts');
+  await page.setViewportSize({width:320,height:740});
+  const card = page.locator('.debt-record').filter({hasText:'أبو رائد'});
+  const dialog = page.getByRole('dialog');
+  const increaseBtn = card.getByRole('button',{name:'زيادة الدين',exact:true});
+  const deductBtn = card.getByRole('button',{name:'تسجيل خصم',exact:true});
+  await expect(increaseBtn).toBeVisible();
+  await expect(deductBtn).toBeVisible();
+
+  // Increase debt via DebtDialog (no category field, required reason, remaining preview)
+  await increaseBtn.click();
+  await expect(dialog.getByLabel('نوع الخصم')).toHaveCount(0);
+  await dialog.getByLabel('مبلغ الزيادة (₪)').fill('100');
+  await dialog.getByLabel('تاريخ الزيادة').fill('2026-04-05');
+  await dialog.getByLabel('سبب الزيادة').fill('تمديد خط إضافي');
+  await expect(dialog).toContainText('المتبقي بعد الزيادة 500 ₪');
+  await button(page,'تأكيد الزيادة').click();
+  await expect(page.locator('.debt-page .alert.ok')).toContainText('تمت زيادة الدين');
+
+  // Verify 4 card figures: original 400, increases 100, deductions 0, remaining 500
+  const values = card.locator('.debt-amounts dd');
+  await expect(values).toHaveText(['400 ₪','100 ₪','0 ₪','500 ₪']);
+
+  // Reload and inspect increases history list (date, reason, amount, author)
+  await page.reload();
+  await card.locator('summary',{hasText:'سجل الزيادات (1)'}).click();
+  await expect(card).toContainText('05/04/2026');
+  await expect(card).toContainText('QA Admin');
+  await expect(card).toContainText('تمديد خط إضافي');
+  await expect(card).toContainText('100 ₪');
+  await checkWidths(page,'debt increases history');
+  await page.setViewportSize({width:375,height:812});
+  await accessibility(page);
+
+  // Similar increase confirmation (dismiss first, then accept)
+  await increaseBtn.click();
+  await dialog.getByLabel('مبلغ الزيادة (₪)').fill('100');
+  await dialog.getByLabel('تاريخ الزيادة').fill('2026-04-05');
+  await dialog.getByLabel('سبب الزيادة').fill('تمديد إضافي ثانٍ');
+  await expect(dialog.getByRole('alert')).toContainText('توجد زيادة مماثلة');
+  page.removeAllListeners('dialog');
+  page.once('dialog',d=>d.dismiss());
+  await button(page,'تأكيد الزيادة').click();
+  await expect(dialog).toBeVisible();
+  page.once('dialog',d=>d.accept());
+  await button(page,'تأكيد الزيادة').click();
+  await expect(values).toHaveText(['400 ₪','200 ₪','0 ₪','600 ₪']);
+
+  // Settle completely via deduction -> "زيادة الدين" remains visible on settled debt
+  await deductBtn.click();
+  await dialog.getByLabel('نوع الخصم').selectOption('services');
+  await dialog.getByLabel('مبلغ الخصم (₪)').fill('600');
+  await dialog.getByLabel('تاريخ الخصم').fill('2026-04-06');
+  await button(page,'تأكيد الخصم').click();
+  await expect(card).toContainText('مسدّدة');
+  await expect(deductBtn).toHaveCount(0);
+  await expect(increaseBtn).toBeVisible();
+  await expect(values).toHaveText(['400 ₪','200 ₪','600 ₪','0 ₪']);
+
+  // Undo an increase when remaining would become negative is refused in UI
+  await card.locator('summary',{hasText:'سجل الزيادات (2)'}).click();
+  await card.locator('li',{hasText:'تمديد إضافي ثانٍ'}).getByRole('button',{name:'حذف الزيادة'}).click();
+  await expect(dialog).toContainText('لا يمكن حذف الزيادة');
+  await expect(button(page,'تأكيد حذف الزيادة')).toBeDisabled();
+  await button(page,'إلغاء').click();
+
+  // Increase the settled debt (from settled filter too) -> reopens it
+  await page.getByLabel('حالة الرصيد').selectOption('settled');
+  await expect(card).toBeVisible();
+  await increaseBtn.click();
+  await dialog.getByLabel('مبلغ الزيادة (₪)').fill('150');
+  await dialog.getByLabel('تاريخ الزيادة').fill('2026-04-07');
+  await dialog.getByLabel('سبب الزيادة').fill('مضخة احتياطية');
+  await expect(dialog).toContainText('المتبقي بعد الزيادة 150 ₪');
+  await button(page,'تأكيد الزيادة').click();
+  await expect(values).toHaveText(['400 ₪','350 ₪','600 ₪','150 ₪']);
+  await expect(deductBtn).toBeVisible();
+
+  // Undo the 150 increase (cancel once with Escape, then confirm)
+  await card.locator('summary',{hasText:'سجل الزيادات (3)'}).click();
+  const undoReopen = card.locator('li',{hasText:'مضخة احتياطية'}).getByRole('button',{name:'حذف الزيادة'});
+  await undoReopen.click();
+  await expect(dialog).toContainText('المتبقي بعد الحذف 0 ₪');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await undoReopen.click();
+  await button(page,'تأكيد حذف الزيادة').click();
+  await expect(page.locator('.debt-page .alert.ok')).toContainText('تم حذف الزيادة');
+  await expect(values).toHaveText(['400 ₪','200 ₪','600 ₪','0 ₪']);
+
+  // Dark mode + accessibility check on debts page
+  await page.locator('.admin-theme button').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+  await accessibility(page);
+  await page.locator('.admin-theme button').click();
+
+  // Delete-debt dialog shows original, increases, total, deductions, remaining, and goes stale on concurrent increase
+  await card.getByRole('button',{name:'حذف المديونية',exact:true}).click();
+  await expect(dialog).toContainText('المبلغ الأصلي 400 ₪');
+  await expect(dialog).toContainText('الزيادات 200 ₪');
+  await expect(dialog).toContainText('إجمالي المديونية 600 ₪');
+  await expect(dialog).toContainText('الخصومات 600 ₪');
+  await expect(dialog).toContainText('المتبقي له 0 ₪');
+  const bgIncrease = await page.request.post(path+'/'+id+'/increases',{
+    data:{amount:25,date:'2026-04-08',reason:'زيادة متزامنة',expected_remaining:'0.00',request_id:randomUUID()}
+  });
+  expect(bgIncrease.status()).toBe(201);
+  await button(page,'تأكيد حذف المديونية').click();
+  await expect(page.locator('.debt-page').getByRole('alert')).toContainText('تغيّر سجل الخصومات');
+  await expect(values).toHaveText(['400 ₪','225 ₪','600 ₪','25 ₪']);
+
+  // Now confirm fresh delete-debt dialog
+  await card.getByRole('button',{name:'حذف المديونية',exact:true}).click();
+  await expect(dialog).toContainText('المبلغ الأصلي 400 ₪');
+  await expect(dialog).toContainText('الزيادات 225 ₪');
+  await expect(dialog).toContainText('إجمالي المديونية 625 ₪');
+  await button(page,'تأكيد حذف المديونية').click();
+  await expect(card).toHaveCount(0);
+
+  // Verify cash totals and audit feed untouched
+  const after = await summary();
+  for (const key of ['balance','income','expense','buckets','count']) expect(after[key]).toEqual(before[key]);
+  expect(JSON.stringify(after)).not.toContain('debt_increased');
+  expect(JSON.stringify(after)).not.toContain('تمديد خط إضافي');
+});
+
 test('external water: add independent fills on mobile and pay a single rounded bill',async ({page})=>{
   test.setTimeout(110000);
   await login(page,'water_external');
